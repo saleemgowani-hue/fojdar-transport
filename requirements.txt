@@ -7,3 +7,4 @@ pandas
 requests
 pymupdf
 openpyxl
+uharfbuzz>=0.37

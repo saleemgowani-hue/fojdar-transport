@@ -16,37 +16,46 @@ except Exception:
 DEFAULTS = {
     "COMPANY_NAME": "Fojdar Transport",
     "COMPANY_ADDRESS": "Mochi Line Juna Bazar Himatnagar Sabarkantha Gujarat 383001",
-    "CONTACT": "Matin", "MOBILES": "63531 04079", "GSTIN": "24AFCPM2306J1ZT",
-    "TAGLINE": "Himatnagar, Idar, Vadali, Kehdbrahma, Bhiloda, Shamraji, Gabhoi, Vijaynagar, Chithoda",
-    "TAGLINE2": "Daily Parcel Service Ahmedabad to Himatnagar and All Sabarkantha",
-    "LR_PREFIX": "", "LR_START": "6927", "WA_TO": "916353104079",
-    "LR_COPIES": "CONSIGNOR COPY,CONSIGNEE COPY,DRIVER COPY,TRANSPORTER COPY",
-    "BOOKING_OFFICES": """# Prem Darwaja
-C/o. Dhara Roadways,
-Opp. City Center,
-Nr. Jugaldas Chali No. 5,
-Ahmedabad.
-Mo. 84017 85830-99250 48172
-# Sarkhej
-Sagar Estate
-C/o. Jamnagar Transport Service,
-Opp. Bhavna Roadways
-Mo. 93164 46486
-Mo. 73831 58915
-# Aslali
-Seva Sahkari Mandli Estate,
-Opp. Janki Restaurant,
-Nr. Punjab National Bank
-Mo. 99256 14149
-# Panchkuva
-C/o. Ganesh Transport
-Panchkuva Darwaja Bahar,
-Opp. Siddhi Market,
-Nr. H.H. Roadways
-Panchkuva, Ahmedabad
-Mo.8980505492"""}
+    "MOBILES": "63531 04079", "GSTIN": "24AWPPM4028H1ZF",
+    "TAGLINE": "Himatnagar, Idar, Vadali, Khedbrahma, Bhiloda, Shamlaji, Gambhoi, Vijaynagar, Chithoda",
+    "LR_PREFIX": "", "LR_START": "3601", "WA_TO": "916353104079",
+    "LR_COPIES": "મોકલનાર કોપી,માલ લેનાર કોપી,ડ્રાઇવર કોપી,ઓફીસ કોપી",
+    "JURISDICTION": "Subject to Himatnagar Jurisdiction", "BC_DEFAULT": "5", "LR_LANG": "en",
+    "GU_NAME": "ફોજદાર ટ્રાન્સપોર્ટ",
+    "GU_HEAD": ":: હેડ ઓફીસ તથા ડીલીવરી ઓફીસ ::",
+    "GU_ADDRESS": "મોચી લાઈન, જુના બજાર, હિંમતનગર. સાબરકાંઠા, ગુજરાત-૩૮૩૦૦૧. (મતીન) મો. ૬૩૫૩૧ ૦૪૦૭૯",
+    "GU_ROUTE1": "હિંમતનગર, ઇડર, વડાલી, ખેડબ્રહ્મા, ભિલોડા, શામળાજી, ગાંભોઈ, વિજયનગર, ચિઠોડા",
+    "GU_ROUTE2": "ડેઇલી પાર્સલ સર્વિસ : અમદાવાદ થી હિંમતનગર તથા ઓલ સાબરકાંઠા",
+    "GU_OFFICES": """# સરખેજ
+C/o. વી. કે. ટ્રાન્સપોર્ટ
+સી/૧૨૮, સાગર એસ્ટેટ,
+સાણંદ ક્રોસ રોડ, સરખેજ, અમદાવાદ
+Mo. 9537557283,
+7698912592
+# પ્રેમ દરવાજા
+સીટી સેન્ટરની સામે, મંદિરવાળી
+ચાલીની બાજુમાં, અમદાવાદ
+Mo. 7202967080, 6353104079
+# પાંચ કુવા
+C/o. ગણેશ ટ્રાન્સપોર્ટ
+પાંચકુવા દરવાજાની બહાર,
+સિધ્ધી માર્કેટની સામે,
+H.H. રોડવેઝની બાજુમાં, અમદાવાદ
+Mo. 8980505492,
+9099383069
+## ડીલીવરી ઓફીસ :
+# ખેડબ્રહ્મા
+માર્કેટયાર્ડની પાસે, ખેડબ્રહ્મા.
+Mo. 8128186753,
+9725448259
+## ઇડર : Mo. 9427698297"""}
+# Pehle wale (English) format ki default details: Company Details mein bina badle save ho gayi hon to ek baar hata do, naye format ki lag jaayein
+OLD_DEFAULTS = {"GSTIN": "24AFCPM2306J1ZT", "LR_START": "6927",
+                "LR_COPIES": "CONSIGNOR COPY,CONSIGNEE COPY,DRIVER COPY,TRANSPORTER COPY",
+                "TAGLINE": "Himatnagar, Idar, Vadali, Kehdbrahma, Bhiloda, Shamraji, Gabhoi, Vijaynagar, Chithoda"}
 # LR ke daayein taraf ke charges (Freight ke alava)
-CHARGES = [("hamali", "Hamali"), ("sc", "S.C."), ("otherc", "Other C."), ("pf", "P.F."), ("bc", "B.C.")]
+CHARGES = [("hamali", "Hamali"), ("sc", "Service Tax"), ("otherc", "Other C."), ("pf", "P.F."), ("bc", "B. Charge")]
+OLD_CHARGES = ("otherc", "pf")   # naye format mein ye khaane nahi hain; sirf purani LR mein bhare hon to dikhte hain
 import os
 PW_ROW = "__APP_PASSWORD__"   # Supabase mein password ka hash isi naam ki row mein (LR list mein nahi dikhti)
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lr.db")
@@ -70,11 +79,22 @@ def parties():
     with db() as c:
         return [r[0] for r in c.execute("select name from parties order by name")]
 
+@st.cache_resource(show_spinner=False)
+def _new_format_once():
+    with db() as c:
+        if not c.execute("select 1 from settings where k='FMT_GU'").fetchone():
+            for k, v in OLD_DEFAULTS.items():
+                c.execute("delete from settings where k=? and trim(v)=?", (k, v))
+            c.execute("insert into settings values('FMT_GU', '1')")
+    return True
+
 def cfg(key, default=""):
     """Pehle app ki Company Details (database), phir secrets.toml, phir default."""
     with db() as c:
         r = c.execute("select v from settings where k=?", (key,)).fetchone()
     return r[0] if r and r[0] not in (None, "") else str(S.get(key) or DEFAULTS.get(key, default))
+
+_new_format_once()
 
 # ---------- LR storage (laptop: SQLite file | online: Supabase, taaki restart par LR na mitein) ----------
 SB_TABLE = re.sub(r"[^A-Za-z0-9_]", "", str(S.get("SUPABASE_TABLE") or "lr_fojdar"))   # har customer ki apni table - data kabhi na mile
@@ -207,10 +227,15 @@ def next_lr_no():
         nums = [int(m.group(1)) for x in lr_all() if (m := pat.match(str(x["lr_no"]).strip()))]
     except Exception:
         nums = []
-    return f"{pre}{max(nums + [start - 1]) + 1}"
+    # Pehle LR number se aage ki series. Bahut door ka number (jaise purani book ka 6927) series nahi todta.
+    last = start - 1
+    for n in sorted(set(nums)):
+        if last < n <= last + 1000:
+            last = n
+    return f"{pre}{last + 1}"
 
 def lr_total(d):
-    """Freight + Hamali + S.C. + Other C. + P.F. + B.C."""
+    """Bhadu + Hamali + Service Tax + B. Charge (purani LR mein Other C. / P.F. bhi)."""
     return round(num(d.get("freight")) + lr_extra(d), 2)
 
 def lr_extra(d):
@@ -251,7 +276,8 @@ def transcribe(audio_bytes, mime="audio/wav", name="voice.wav"):
         from google.genai import types
         r = _gen(contents=[
             "Transcribe this Hindi/Hinglish/Gujarati/Marathi transport LR dictation exactly. "
-            "Write names in English letters, numbers as digits. Return only the text.",
+            + ("Write in Gujarati script, but numbers as English digits and truck / invoice numbers in English letters. " if lr_lang() == "gu" else "Write names in English letters, numbers as digits. ")
+            + "Return only the text.",
             types.Part.from_bytes(data=audio_bytes, mime_type=mime)])
         return r.text.strip()
     from openai import OpenAI
@@ -262,24 +288,36 @@ def transcribe(audio_bytes, mime="audio/wav", name="voice.wav"):
                "weight kg, freight, TBB, To Pay, Paid, truck number, advance")
     return r.text
 
+def lr_lang():
+    return "gu" if cfg("LR_LANG", "en") == "gu" else "en"
+
+def _lang_cb():
+    with db() as c:
+        c.execute("insert or replace into settings values('LR_LANG', ?)", (st.session_state["lr_lang"],))
+    place_names.clear()
+
+def _prompt():
+    return PROMPT if lr_lang() == "en" else PROMPT.replace("Write names in English letters.",
+        "Write consignor, consignee, frm, to, packing and descr in Gujarati script. Keep every number in English digits, and truck, invoice, wunit, cunit, ftype, runit in English exactly as described above.")
+
 PROMPT = """Extract transport LR (consignment note) fields from the spoken text (Hindi/Hinglish/Gujarati/Marathi/English).
 Return ONLY a JSON object with these keys; use "" if not said, never guess:
 lr_no, date (YYYY-MM-DD or ""), consignor, consignee, frm, to, truck (uppercase, no spaces, e.g. MH31AB1234),
 items (LIST, one entry per different goods/item mentioned; each entry is an object with: packages (number), packing (e.g. wooden box, bori, drum), descr (goods name); example: "2 wooden box copper rod aur 5 bori chawal" gives two entries), weight (actual weight, number exactly as said, do NOT convert), wunit (unit of actual weight: "KG", "MT" (ton/tonne/metric ton) or "Fixed" if the weight is said to be fixed; "" if not said), cweight (charged weight, number exactly as said), cunit (unit of charged weight: "KG", "MT" or "Fixed"; "" if not said),
-ftype (one of TBB, To Pay, Paid, or ""), rate (rupees number, if a rate is said), runit (what the rate is per: "PKG" for per package/nag/bag/box, "KG", "MT", "FIXED"; "" if not said), freight (total freight in rupees, number; "" if only a rate is said), hamali (hamali / loading labour charge, rupees number), sc (S.C. / service charge, number), otherc (other charge, number), pf (P.F. charge, number), bc (B.C. / bilty charge, number), advance (rupees number), value (declared value of goods as said, text, e.g. "As per challan" or an amount), invoice (INVOICE NUMBER(S) / bill number as text, exactly as said, e.g. INV-2456; several invoices separated by comma).
+ftype (one of TBB, To Pay, Paid, or ""), rate (rupees number, if a rate is said), runit (what the rate is per: "PKG" for per package/nag/bag/box, "KG", "MT", "FIXED"; "" if not said), freight (total freight in rupees, number; "" if only a rate is said), hamali (hamali / loading labour charge, rupees number), sc (service tax / service charge, number), otherc (other charge, number), pf (P.F. charge, number), bc (B.C. / bilty charge, number), advance (rupees number), value (declared value of goods as said, text, e.g. "As per challan" or an amount), invoice (INVOICE NUMBER(S) / bill number as text, exactly as said, e.g. INV-2456; several invoices separated by comma).
 If only one weight is said, put it in weight and leave cweight empty; fill cweight only if a separate charged weight is said. If a weight has no unit said, leave its unit "". Write names in English letters. Text: """
 
 def extract(text):
     if S.get("GEMINI_API_KEY"):
         from google.genai import types
-        r = _gen(contents=PROMPT + text,
+        r = _gen(contents=_prompt() + text,
             config=types.GenerateContentConfig(response_mime_type="application/json"))
         raw = r.text
     else:
         import anthropic
         cl = anthropic.Anthropic(api_key=S["ANTHROPIC_API_KEY"])
         m = cl.messages.create(model=S.get("CLAUDE_MODEL", "claude-haiku-5-5"), max_tokens=500,
-                               messages=[{"role": "user", "content": PROMPT + text}])
+                               messages=[{"role": "user", "content": _prompt() + text}])
         raw = m.content[0].text
     raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
     return json.loads(raw)
@@ -357,7 +395,7 @@ def party_names():
 @st.cache_data(ttl=60, show_spinner=False)
 def place_names():
     """From / To dropdown ke liye purane LR ki jagah ke naam."""
-    seen = {_pkey(n): n for n in ["Ahmedabad"] + [x.strip() for x in cfg("TAGLINE").split(",")] if n}
+    seen = {_pkey(n): n for n in (["અમદાવાદ"] if lr_lang() == "gu" else ["Ahmedabad"]) + [x.strip() for x in cfg("GU_ROUTE1" if lr_lang() == "gu" else "TAGLINE").split(",")] if n}
     try:
         for x in lr_all():
             for n in (x.get("frm"), x.get("to")):
@@ -407,7 +445,7 @@ def lr_copy_mode():
 
 def lr_copy_list():
     allc = lr_all_copies()
-    return (allc[:1] or [""]) if lr_copy_mode() == "1" else (allc or [""])
+    return [""] if lr_copy_mode() == "1" else (allc or [""])
 
 def _ncopy_cb(wkey):
     v = st.session_state.get(wkey, "all")
@@ -423,13 +461,14 @@ def copy_choice(wkey):
     n = len(lr_all_copies()) or 1
     st.session_state[wkey] = lr_copy_mode()
     st.radio("LR PDF mein kitni copies?", ["1", "all"], key=wkey, horizontal=True, on_change=_ncopy_cb, args=(wkey,),
-             format_func=lambda v: f"1 copy ({(lr_all_copies() or [''])[0].title()})" if v == "1" else f"{n} copies ({', '.join(x.title() for x in lr_all_copies())})")
+             format_func=lambda v: "1 copy" if v == "1" else f"{n} copies ({', '.join(x.title() for x in lr_all_copies())})")
 
 # ---------- form state ----------
 MAXI = 8   # ek LR mein max item lines
 KEYS = ["lr_no", "consignor", "consignee", "frm", "to", "truck",
         "weight", "freight", "advance", "value", "invoice"] + [k for k, _ in CHARGES]
 def init():
+    st.session_state.setdefault("f_bc", cfg("BC_DEFAULT"))     # book mein B. Charge 5-00 pehle se chhapa hai
     for k in KEYS:
         st.session_state.setdefault("f_" + k, "")
     st.session_state.setdefault("n_items", 1)
@@ -520,7 +559,7 @@ def get_items(ss):
 def parse_wt(text):
     """Actual Wt box ka text ('2 MT', '500 kg', '2.5 ton', 'Fixed', '5 MT fixed') ->
     (chhapne wala text, unit 'KG'/'MT'/'Fixed'). Unit na likha ho to KG."""
-    t = str(text or "").strip()
+    t = str(text or "").strip().translate(GU_DIG)
     if not t:
         return "", "KG"
     low = t.lower()
@@ -529,9 +568,9 @@ def parse_wt(text):
     fixed = "fix" in low
     low = re.sub(r"fix(ed)?", " ", low)   # '3mtfixed' jaisa likha ho to bhi MT pakde
     # number se chipka unit bhi chalega: 3MT, 3mt, 2.5ton, 500kg
-    if re.search(r"(?<![a-z])(mt|m\.\s*t\.?|tons?|tonnes?|tn)(?![a-z])|टन", low):
+    if re.search(r"(?<![a-z])(mt|m\.\s*t\.?|tons?|tonnes?|tn)(?![a-z])|टन|ટન", low):
         base = "MT"
-    elif re.search(r"(kg|kgs|kilo|किलो)", low):
+    elif re.search(r"(kg|kgs|kilo|किलो|કિલો)", low):
         base = "KG"
     else:
         base = "KG" if n else ""
@@ -757,7 +796,114 @@ def qr_png(text, box=12, border=4):
     im.convert("L").save(buf, "PNG")
     return buf.getvalue()
 
-# ---------- PDF (white LR, original format) ----------
+# ---------- Gujarati likhawat PDF mein (matra / jodakshar sahi baithein, isliye HarfBuzz se) ----------
+GU_RE = re.compile(r"[\u0A80-\u0AFF]")
+GU_RUN = re.compile(r"[\u0A80-\u0AFF\u200c\u200d]+|[^\u0A80-\u0AFF\u200c\u200d]+")
+GU_DIG = str.maketrans("૦૧૨૩૪૫૬૭૮૯", "0123456789")
+TO_GU = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
+
+@st.cache_resource(show_spinner=False)
+def _gu_font(kind):
+    """kind: bold / regular / name -> (hb font, units per em, glyph cache)"""
+    import uharfbuzz as hb
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"gujarati_{kind}.ttf")
+    if not os.path.exists(p):
+        raise RuntimeError(f"Font file gujarati_{kind}.ttf nahi mili. Ise app.py ke saath usi folder / GitHub repo mein rakhein.")
+    face = hb.Face(hb.Blob.from_file_path(p))
+    return hb.Font(face), face.upem, {}, {}
+
+class _Pen:
+    """Glyph ki outline -> PDF path"""
+    def __init__(self):
+        self.o, self.p = [], (0, 0)
+    def moveTo(self, a):
+        self.o.append(f"{a[0]:g} {a[1]:g} m"); self.p = a
+    def lineTo(self, a):
+        self.o.append(f"{a[0]:g} {a[1]:g} l"); self.p = a
+    def curveTo(self, a, b, c):
+        self.o.append(f"{a[0]:g} {a[1]:g} {b[0]:g} {b[1]:g} {c[0]:g} {c[1]:g} c"); self.p = c
+    def qCurveTo(self, q, e):
+        s = self.p
+        self.curveTo((round(s[0] + 2 * (q[0] - s[0]) / 3, 1), round(s[1] + 2 * (q[1] - s[1]) / 3, 1)),
+                     (round(e[0] + 2 * (q[0] - e[0]) / 3, 1), round(e[1] + 2 * (q[1] - e[1]) / 3, 1)), e)
+    def closePath(self):
+        self.o.append("h")
+    def endPath(self):
+        pass
+
+def _gu_shape(s, kind):
+    font, upem, glyphs, shaped = _gu_font(kind)
+    if s not in shaped:
+        import uharfbuzz as hb
+        b = hb.Buffer(); b.add_str(s); b.guess_segment_properties(); hb.shape(font, b)
+        out, x = [], 0
+        for i, q in zip(b.glyph_infos, b.glyph_positions):
+            if i.codepoint not in glyphs:
+                pen = _Pen(); font.draw_glyph_with_pen(i.codepoint, pen); glyphs[i.codepoint] = "\n".join(pen.o)
+            out.append((glyphs[i.codepoint], x + q.x_offset, q.y_offset)); x += q.x_advance
+        if len(shaped) > 5000:
+            shaped.clear()
+        shaped[s] = (out, x / upem, upem)
+    return shaped[s]
+
+def _gu_kind(f, kind=None):
+    return kind or ("bold" if "Bold" in f else "regular")
+
+def gwidth(s, f, sz, kind=None):
+    """Text ki chaudai - English Helvetica mein, Gujarati apne font mein."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    s = str(s or "")
+    if not GU_RE.search(s):
+        return stringWidth(s, f, sz)
+    return sum(_gu_shape(r, _gu_kind(f, kind))[1] * sz if GU_RE.match(r) else stringWidth(r, f, sz) for r in GU_RUN.findall(s))
+
+def gdraw(c, x, y, s, f, sz, hs=1.0, kind=None):
+    """x, y par text likho (baayein se). Rang canvas ka fill color."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    for r in GU_RUN.findall(str(s or "")):
+        if GU_RE.match(r):
+            gl, w, upem = _gu_shape(r, _gu_kind(f, kind)); k = sz / upem
+            for path, gx, gy in gl:
+                if path:
+                    c._code.append(f"q {k * hs:.6f} 0 0 {k:.6f} {x + gx * k * hs:.3f} {y + gy * k:.3f} cm\n{path}\nf Q")
+            x += w * sz * hs
+        else:
+            t = c.beginText(x, y); t.setFont(f, sz); t.setHorizScale(hs * 100); t.textOut(r); t.setHorizScale(100); c.drawText(t)
+            x += stringWidth(r, f, sz) * hs
+
+def gsplit(s, f, sz, w):
+    """simpleSplit jaisa, Gujarati ke saath bhi."""
+    from reportlab.lib.utils import simpleSplit
+    if not GU_RE.search(str(s or "")):
+        return simpleSplit(str(s or ""), f, sz, w)
+    out = []
+    for part in str(s).split("\n"):
+        cur = ""
+        for word in part.split():
+            t = (cur + " " + word).strip()
+            if cur and gwidth(t, f, sz) > w:
+                out.append(cur); cur = word
+            else:
+                cur = t
+        out.append(cur)
+    return out
+
+class GuCanvas(canvas.Canvas):
+    """Bill / truck report: drawString mein Gujarati aaye to wo bhi sahi chhape."""
+    def drawString(self, x, y, text, *a, **k):
+        if GU_RE.search(str(text)):
+            return gdraw(self, x, y, text, self._fontname, self._fontsize)
+        return super().drawString(x, y, text, *a, **k)
+    def drawCentredString(self, x, y, text, *a, **k):
+        if GU_RE.search(str(text)):
+            return gdraw(self, x - gwidth(text, self._fontname, self._fontsize) / 2, y, text, self._fontname, self._fontsize)
+        return super().drawCentredString(x, y, text, *a, **k)
+    def drawRightString(self, x, y, text, *a, **k):
+        if GU_RE.search(str(text)):
+            return gdraw(self, x - gwidth(text, self._fontname, self._fontsize), y, text, self._fontname, self._fontsize)
+        return super().drawRightString(x, y, text, *a, **k)
+
+# ---------- PDF (Gujarati LR book ka format) ----------
 # Code string mein hai taaki Streamlit ka 'magic' har draw call ka None screen par na chhape.
 _PDF_SRC = r'''
 from reportlab.lib.utils import simpleSplit, ImageReader
@@ -765,227 +911,190 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
 SIGN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signature.png")
 STAMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stamp.png")   # rubber stamp (bill par sign ke saath)
-K = 0.5373
-PW, PH = 1500 * K, 1075 * K   # 1 unit = chhapi copy ka naapa hua unit
+K = 0.4342; KX = K * 1.09
+PW, PH = 1702 * KX, 1280 * K   # 1 unit = chhapi copy ka naapa hua unit
 INK = (0.06, 0.06, 0.05)
 
 def make_pdf(d):
-    """Fojdar Transport ki chhapi hui LR book jaisa format (A4 landscape)."""
-    COMPANY = cfg("COMPANY_NAME")
+    """Fojdar Transport ki Gujarati LR book jaisa format (A4 landscape)."""
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(PW, PH))
     c.setTitle(f"LR {d.get('lr_no', '')}")
     BB, RR = "Helvetica-Bold", "Helvetica"
     # x, y = chhapi copy se naape hue units (upar-baayen se)
-    X = lambda x: (x - 10) * K
-    Y = lambda y: PH - (y - 95) * K
+    X = lambda x: (x - 120) * KX
+    Y = lambda y: PH - (y - 90) * K
 
-    def _draw(xp, yp, s, sz, f, hs, stroke=0):
-        t = c.beginText(xp, yp); t.setFont(f, sz); t.setHorizScale(hs * 100)
-        if stroke:
-            c.setStrokeColorRGB(*INK); c.setLineWidth(stroke); t.setTextRenderMode(2)
-        t.textOut(s)
-        if stroke:
-            t.setTextRenderMode(0)
-        c.drawText(t)
-    def T(x, y, s, sz=28, f=BB, al="l", maxw=None, hs=1.0):
-        """sz aur maxw units mein. Lamba ho to pehle patla, phir chhota."""
+    def T(x, y, s, sz=30, f=BB, al="l", maxw=None, hs=1.0, col=INK):
+        """Lamba ho to pehle patla, phir chhota."""
         s = str(s or "")
         if not s:
             return
-        sz = sz * K
-        w = stringWidth(s, f, sz) * hs
-        if maxw and w > maxw * K:
-            q = maxw * K / w
+        sz = sz * K; w = gwidth(s, f, sz) * hs
+        if maxw and w > maxw * KX:
+            q = maxw * KX / w
             if q < 0.8:
                 sz *= q / 0.8; q = 0.8
-            hs *= q; w = stringWidth(s, f, sz) * hs
-        c.setFillColorRGB(*INK)
-        _draw(X(x) - (w / 2 if al == "c" else w if al == "r" else 0), Y(y), s, sz, f, hs)
-    def FIT(x1, x2, y, s, sz, f=BB, stroke=0, lo=0.6, hi=1.6):
+            hs *= q; w = gwidth(s, f, sz) * hs
+        c.setFillColorRGB(*col)
+        gdraw(c, X(x) - (w / 2 if al == "c" else w if al == "r" else 0), Y(y), s, f, sz, hs)
+    def FIT(x1, x2, y, s, sz, f=BB, kind=None, lo=0.65, hi=2.1):
         """Text ko theek x1 se x2 tak phailao (chhapi copy jaisi chaudai)."""
         s = str(s or "")
         if not s:
             return
-        sz = sz * K; hs = (x2 - x1) * K / stringWidth(s, f, sz)
+        sz = sz * K; hs = (x2 - x1) * KX / gwidth(s, f, sz, kind)
         if hs < lo:
             sz *= hs / lo; hs = lo
-        hs = min(hs, hi)
-        w = stringWidth(s, f, sz) * hs
+        hs = min(hs, hi); w = gwidth(s, f, sz, kind) * hs
         c.setFillColorRGB(*INK)
-        _draw((X(x1) + X(x2) - w) / 2, Y(y), s, sz, f, hs, stroke)
+        gdraw(c, (X(x1) + X(x2) - w) / 2, Y(y), s, f, sz, hs, kind)
     def L(x1, y1, x2, y2, w=1.1):
         c.setStrokeColorRGB(*INK); c.setLineWidth(w); c.line(X(x1), Y(y1), X(x2), Y(y2))
-    def R(x1, y1, x2, y2, w=1.1):
-        c.setStrokeColorRGB(*INK); c.setLineWidth(w); c.rect(X(x1), Y(y2), (x2 - x1) * K, (y2 - y1) * K, stroke=1, fill=0)
+    def R(x1, y1, x2, y2, w=1.1, fill=0):
+        c.setStrokeColorRGB(*INK); c.setFillColorRGB(*INK); c.setLineWidth(w)
+        c.rect(X(x1), Y(y2), (x2 - x1) * KX, (y2 - y1) * K, stroke=1, fill=fill)
 
-    # booking office wali patti: "#" se shuru line = heading
-    offices = [ln.strip() for ln in cfg("BOOKING_OFFICES").splitlines() if ln.strip()]
+    # baayin patti: "# naam" = :: naam :: | "## text" = mota, waise hi | baaki = pata / mobile
+    offices = [ln.strip() for ln in cfg("GU_OFFICES").splitlines() if ln.strip()]
     ys, y = [], 0.0
     for i, ln in enumerate(offices):
         if i:
             prev, cur = offices[i - 1].startswith("#"), ln.startswith("#")
-            y += 44 if cur else 39 if prev else 33
+            y += 50 if prev and cur else 67 if cur else 47 if prev else 42
         ys.append(y)
-    fy = min(1.0, 806.0 / y) if y else 1.0
+    fy = min(1.0, 1048.0 / y) if y else 1.0
 
-    for COPY in lr_copy_list():
+    copies = lr_copy_list()
+    for COPY in copies:
         c.setFillColorRGB(1, 1, 1); c.rect(0, 0, PW, PH, fill=1, stroke=0)
+        # ---------- baayin patti ----------
+        R(131, 102, 509, 1282); R(131, 102, 509, 164, fill=1)
+        T(320, 143, "બુકીંગ ઓફીસ", 41, al="c", hs=1.12, col=(1, 1, 1))
+        for ln, yy in zip(offices, ys):
+            yy = 200 + yy * fy
+            if ln.startswith("##"):
+                T(320, yy, ln.lstrip("# "), 34, al="c", hs=1.05, maxw=362)
+            elif ln.startswith("#"):
+                T(320, yy, ":: " + ln.lstrip("# ") + " ::", 34, al="c", hs=1.05, maxw=362)
+            else:
+                T(320, yy, ln, 33 * min(1, fy + 0.05), BB if not GU_RE.search(ln) else RR, "c", hs=0.93, maxw=364)
         # ---------- header ----------
         if os.path.exists(LOGO):
-            c.drawImage(ImageReader(LOGO), X(43), Y(252), 183 * K, 138 * K, preserveAspectRatio=True, anchor="sw", mask="auto")
+            c.drawImage(ImageReader(LOGO), X(530), Y(229), 142 * KX, 127 * K, preserveAspectRatio=True, anchor="c", mask="auto")
+        FIT(727, 1212, 121, cfg("JURISDICTION"), 32, RR, hi=1.15)
         if cfg("GSTIN"):
-            FIT(1078, 1500, 139, "GSTIN No. " + cfg("GSTIN"), 31)
-        FIT(259, 1500, 217, COMPANY.upper(), 80, stroke=1.1)
-        mob = " / ".join(m.strip() for m in cfg("MOBILES").split(",") if m.strip())
-        head = "Head Office :- " + re.sub(r"\s+", " ", cfg("COMPANY_ADDRESS")).strip().rstrip(".") + "."
-        who = cfg("CONTACT")
-        head += (f" {who} :" if who else "") + (f" Mo. {mob}" if mob else "")
-        FIT(262, 1497, 249, head, 28)
-        R(367, 257, 1498, 354)
-        FIT(383, 1483, 301, cfg("TAGLINE"), 35, hi=1.0)
-        FIT(500, 1365, 341, cfg("TAGLINE2"), 35, hi=1.0)
-        # ---------- booking offices ----------
-        R(20, 260, 358, 1160)
-        FIT(38, 342, 300, ": BOOKING OFFICE :", 33)
-        for ln, yy in zip(offices, ys):
-            yy = 342 + yy * fy
-            if ln.startswith("#"):
-                h = ": " + ln.lstrip("# ").strip() + " :"
-                hw = stringWidth(h, BB, 29 * K) * 0.92 / K
-                T(189, yy, h, 29, al="c", hs=0.92, maxw=240)
-                hw = min(hw, 240)
-                for a, b in ((max(30, 189 - hw / 2 - 76), 189 - hw / 2 - 8), (189 + hw / 2 + 8, min(348, 189 + hw / 2 + 76))):
-                    if b - a > 12:
-                        L(a, yy - 9, b, yy - 9, 1.6)
-            else:
-                T(189, yy, ln, 30 * min(1, fy + 0.05), al="c", hs=0.84, maxw=324)
-        # ---------- date / no ----------
-        T(371, 417, "Date :", 33)
+            FIT(1303, 1809, 122, "GSTIN No. " + cfg("GSTIN"), 33, hi=1.15)
+        FIT(780, 1712, 212, cfg("GU_NAME"), 82, kind="name")
+        FIT(940, 1402, 262, cfg("GU_HEAD"), 34, hi=1.2)
+        FIT(558, 1772, 309, cfg("GU_ADDRESS"), 36, RR, hi=1.2)
+        R(518, 329, 1811, 441)
+        FIT(533, 1797, 373, cfg("GU_ROUTE1"), 41, hi=1.2)
+        FIT(663, 1673, 422, cfg("GU_ROUTE2"), 41, hi=1.2)
+        # ---------- tarikh / number ----------
+        FIT(520, 627, 508, "તારીખ :", 36)
         try:
             dd = dt.date.fromisoformat(str(d["date"]))
         except ValueError:
             dd = None
-        L(482, 420, 548, 420, 1.2); T(566, 417, "/", 33, al="c"); L(582, 420, 648, 420, 1.2); T(664, 417, "/", 33, al="c")
+        T(719, 508, "/", 36, RR, "c"); T(819, 508, "/", 36, RR, "c")
         if dd:
-            T(515, 414, dd.strftime("%d"), 33, al="c"); T(615, 414, dd.strftime("%m"), 33, al="c")
-            T(680, 417, dd.strftime("%Y"), 33)
-        else:
-            T(680, 417, "202", 33); L(745, 420, 798, 420, 1.2)
-        T(1157, 404, "No. :", 33)
-        T(1400, 407, d["lr_no"], 52, "Times-Bold", "c", maxw=190)
+            T(672, 508, dd.strftime("%d").translate(TO_GU), 38, al="c"); T(769, 508, dd.strftime("%m").translate(TO_GU), 38, al="c")
+        T(828, 508, dd.strftime("%Y").translate(TO_GU) if dd else "૨૦૨", 38)
+        FIT(1150, 1204, 508, "નં. :", 36)
+        T(1309, 512, d["lr_no"], 66, "Courier-Bold", "c", maxw=180)
+        # ---------- from / to ----------
+        R(1504, 498, 1811, 613); T(1520, 577, "From", 33); T(1804, 577, d["frm"], 36, al="r", maxw=192)
+        R(1504, 627, 1811, 745); T(1520, 705, "To", 33); T(1804, 705, d["to"], 36, al="r", maxw=232)
+        # ---------- mokalnar / maal lenar ----------
+        for yy, x2, lx, lab, who in ((632, 667, 681, "મોકલનાર :", "consignor"), (712, 680, 692, "માલ લેનાર :", "consignee")):
+            FIT(518, x2, yy + 1, lab, 37)
+            L(lx, yy, 1474, yy, 1.2)
+            T(lx + 8, yy - 8, re.sub(r"\s+", " ", str(d[who] or "")).strip(), 38, maxw=1466 - lx)
+            g_ = str(d.get(who + "_gst", "") or "").strip().upper()
+            if g_:
+                T(1472, yy + 23, "GSTIN : " + g_, 22, al="r")
+        # ---------- table ----------
+        R(518, 745, 1811, 1283, 1.4); L(518, 825, 1811, 825)
+        for x in (641, 1166, 1284, 1421, 1632):
+            L(x, 745, x, 1283)
+        for yy in (995, 1053, 1111, 1169, 1228):
+            L(1284, yy, 1632, yy)
+        FIT(531, 626, 799, "દાગીના", 38); FIT(832, 976, 799, "માલની જાત", 38); FIT(1194, 1258, 799, "કિલો", 38); FIT(1337, 1371, 799, "દર", 38)
+        FIT(1479, 1579, 778, "TO PAY", 32); FIT(1450, 1484, 811, "રૂા.", 36); FIT(1573, 1624, 811, "પૈસા", 36); FIT(1688, 1761, 799, "વિગત", 38)
+        # rakam (chhapi "5-00" jaisi: Rs-paisa)
+        def money(v, yy, sz=35):
+            v = num(v)
+            if v:
+                T(1527, yy, inr(v).replace(".", "-"), sz, al="c", maxw=196)
+        for yy, lab, v in ((1034, "ભાડું", d.get("freight")), (1092, "હમાલી", d.get("hamali")), (1150, "સર્વિસ ટેક્ષ", d.get("sc")),
+                           (1208, "બી. ચાર્જ", d.get("bc")), (1267, "કુલ", lr_total(d))):
+            T(1296, yy, lab, 33, RR, maxw=118); money(v, yy + 2, 38 if lab == "કુલ" else 35)
+        # weight / rate
+        w_ = str(d.get("cweight") or "").strip()
+        T(1225, 878, wtxt(d, "weight"), 32, al="c", maxw=108)
+        if w_ and w_ != wtxt(d, "weight"):
+            T(1225, 914, "Charged", 20, al="c"); T(1225, 940, w_, 27, al="c", maxw=108)
+        if num(d.get("rate")):
+            T(1352, 878, f"{num(d['rate']):g}", 34, al="c", maxw=124)
+            T(1352, 908, {"PKG": "પ્રતિ નંગ", "MT": "પ્રતિ ટન", "KG": "પ્રતિ કિલો"}.get(d.get("runit"), "ફિક્સ"), 24, al="c", maxw=124)
+        # chhape format mein jinka khaana nahi (advance, purani LR ke Other C./P.F.) - bhare hon to hi
+        adv = num(d.get("advance")); yy = 868
+        for lab, v in (("Other C.", num(d.get("otherc"))), ("P.F.", num(d.get("pf"))), ("Advance", adv), ("Balance", lr_total(d) - adv if adv else 0)):
+            if v:
+                T(1527, yy, f"{lab}: {inr(v)}", 24, al="c", maxw=196); yy += 32
+        # vigat: jo chuna hai us par gol nishaan + sahi ka nishaan
+        ft = d.get("ftype") or "To Pay"
+        for yy, lab, key, x1, x2 in ((955, "TO PAY", "To Pay", 1675, 1769), (1077, "To be Bill", "TBB", 1661, 1782), (1198, "Paid", "Paid", 1693, 1750)):
+            FIT(x1, x2, yy, lab, 32)
+            if key == ft and d.get("lr_no") != "":
+                c.setStrokeColorRGB(*INK); c.setLineWidth(1.5)
+                c.roundRect(X(1642), Y(yy + 17), 160 * KX, 58 * K, 12, stroke=1, fill=0)
+                c.setLineWidth(2.6); c.setLineCap(1)
+                p = c.beginPath(); p.moveTo(X(1700), Y(yy - 62)); p.lineTo(X(1713), Y(yy - 49)); p.lineTo(X(1742), Y(yy - 83)); c.drawPath(p)
+                c.setLineCap(0)
         # ---------- QR (scan se LR khulta hai) ----------
         try:
-            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 122.0; cq = qs / nq; qx, qy = 975, 362
+            mat = qr_matrix(lr_qr_payload(d)); nq = len(mat); qs = 172.0 * K; cq = qs / nq; qx, qy = X(1157) - qs, Y(1100)
             c.setFillColorRGB(0, 0, 0)
             for r_, row_ in enumerate(mat):
                 for k_, v_ in enumerate(row_):
                     if v_:
-                        c.rect(X(qx + k_ * cq), Y(qy + (r_ + 1) * cq), cq * K + 0.05, cq * K + 0.05, stroke=0, fill=1)
+                        c.rect(qx + k_ * cq, qy - (r_ + 1) * cq, cq + 0.05, cq + 0.05, stroke=0, fill=1)
         except Exception:
             pass
-        # ---------- from / to ----------
-        R(1228, 438, 1496, 537); T(1243, 478, "From", 33); T(1362, 523, d["frm"], 34, al="c", maxw=250)
-        R(1228, 544, 1496, 642); T(1241, 590, "To", 33); T(1362, 629, d["to"], 34, al="c", maxw=250)
-        # ---------- consignor / consignee ----------
-        for yy, lab, who in ((534, "Consignor :", "consignor"), (611, "Consignee :", "consignee")):
-            T(370, yy + 3, lab, 34)
-            L(585, yy, 1220, yy, 1.2)
-            T(592, yy - 6, re.sub(r"\s+", " ", str(d[who] or "")).strip(), 34, maxw=622)
-            g_ = str(d.get(who + "_gst", "") or "").strip().upper()
-            if g_:
-                T(1218, yy + 23, "GSTIN : " + g_, 21, al="r")
-        # ---------- table ----------
-        L(358, 657, 1498, 657); L(358, 744, 1498, 744); L(358, 1070, 1498, 1070)
-        for x in (473, 944, 1153):
-            L(x, 657, x, 1070)
-        L(1286, 657, 1286, 1160); L(1498, 657, 1498, 1160); L(1286, 1160, 1498, 1160)
-        FIT(370, 459, 696, "Pack", 37); FIT(370, 459, 730, "ages", 37)
-        FIT(504, 917, 713, "Description (Said to Contain)", 34)
-        FIT(968, 1131, 692, "WEIGHT", 38, stroke=0.7); FIT(952, 1147, 727, "Actual / Charged", 30)
-        FIT(1178, 1266, 706, "Rate", 38)
-        ft = d.get("ftype") or "To Pay"          # Paid / TBB ho to heading mein wahi, taaki galti se vasooli na ho
-        T(1395, 690, ft, 37, al="c", hs=1.05); T(1338, 726, "Rs.", 31, al="c"); T(1469, 726, "Ps.", 31, al="c")
-        L(1052, 744, 1052, 846); L(944, 846, 1153, 846); L(944, 921, 1153, 921); L(944, 967, 1153, 967)
-        T(998, 804, wtxt(d, "weight"), 30, al="c", maxw=100); T(1103, 804, wtxt(d, "cweight"), 30, al="c", maxw=96)
-        FIT(986, 1119, 883, "VALUE", 36, stroke=0.7); T(1049, 913, d.get("value", ""), 25, al="c", maxw=200)
-        FIT(963, 1142, 957, "FREIGHT", 36, stroke=0.7)
-        T(959, 1000, "Rs.", 30); fr = num(d.get("freight")); tot = lr_total(d); adv = num(d.get("advance"))
-        T(1145, 1001, inr(fr) if fr else str(d.get("freight") or ""), 30, al="r", maxw=130)
-        T(1049, 1031 if adv else 1044, ft.upper(), 30, al="c", hs=1.1)
-        if adv:
-            T(1049, 1049, f"Advance {inr(adv)}", 18, al="c", maxw=200); T(1049, 1065, f"Balance {inr(tot - adv)}", 18, al="c", maxw=200)
-        # rate
-        if num(d.get("rate")):
-            T(1220, 795, f"{num(d['rate']):g}", 32, al="c", maxw=125)
-            T(1220, 818, {"PKG": "per pkg", "MT": "per MT", "KG": "per kg"}.get(d.get("runit"), "fixed"), 20, al="c")
-        # rakam: Rs. | Ps.
-        for y1 in (820, 868, 918, 968, 1019):
-            L(1286, y1, 1498, y1)
-        L(1450, 744, 1450, 1070)
-        def money(v, yy):
-            v = num(v)
-            if v:
-                a, b = inr(v).split(".")
-                T(1442, yy, a, 30, al="r", maxw=145); T(1474, yy, b, 28, al="c", maxw=42)
-        money(d.get("freight"), 795)
-        for (k_, lab), yb in zip(CHARGES, (852, 905, 954, 1003, 1054)):
-            T(1220, yb, lab, 29, al="c", hs=1.06, maxw=122); money(d.get(k_), yb + 1)
-        T(1266, 1149, "Total", 33, al="r", hs=1.08)
-        T(1488, 1129, inr(tot) if tot else "", 37, al="r", maxw=190)
         # ---------- maal ----------
         items = d.get("items")
         if items is None:
             items = [{"packages": d.get("packages", ""), "packing": d.get("packing", ""), "descr": d.get("descr", "")}]
         items = items or []
-        n = max(len(items), 1)
-        # LR book mein in cheezon ka khaana nahi hai: bhari hon to maal ke neeche chhoti line mein
-        extra = [f"{lab}: {v}" for lab, v in (("Truck No.", d.get("truck")), ("Invoice No.", d.get("invoice")), ("PO No.", d.get("po_no"))) if str(v or "").strip()]
-        el = []
-        for x in extra:      # poori cheez ek hi line mein rahe, beech se na toote
-            if el and stringWidth(el[-1] + "    " + x, BB, 22 * K) <= 455 * K:
-                el[-1] += "    " + x
-            else:
-                el.append(x)
-        for i_, ln in enumerate(el):
-            T(482, 908 - 23 * (len(el) - 1 - i_), ln, 22, maxw=456)
-        top, bot = 752, 890 - 23 * len(el)
-        if n > 4:            # zyada items: 2 column mein, Packages mein kul jod - taaki likhawat padhne layak rahe
-            nr = (n + 1) // 2; step = min(34.0, (bot - top) / nr); sz = min(24, step * 0.84)
-            for i_, it in enumerate(items):
-                s_ = " ".join(x for x in (str(it.get("packages") or ""), str(it.get("packing") or "")) if x)
-                T(482 + 231 * (i_ // nr), top + step * (i_ % nr) + sz * 0.88, " - ".join(x for x in (s_, str(it.get("descr") or "")) if x), sz, maxw=224)
-            T(415, top + 30, f"{pkg_count(d):g}", 33, al="c", maxw=106); T(415, top + 54, "PKGS", 22, al="c")
-            items = []
-        step = min(68.0, (bot - top) / n)
+        n = max(len(items), 1); step = min(84.0, 262.0 / n); top = 832
         for i_, it in enumerate(items):
-            y0 = top + step * i_
-            sz = min(32, step * 0.84)
+            y0 = top + step * i_; sz = min(37, step * 0.86)
             ds = re.sub(r"\s+", " ", str(it.get("descr") or "")).strip()
             lines = [ds]
-            if step >= 50 and ds:       # jagah ho to lamba description do line mein
-                lines = simpleSplit(ds, BB, 28 * K, 450 * K)
-                if len(lines) > 2:
-                    lines = simpleSplit(ds, BB, 22 * K, 450 * K)
-                    lines = lines[:1] + ([" ".join(lines[1:])] if len(lines) > 1 else [])
+            if step >= 64 and gwidth(ds, BB, sz * K) > 505 * KX:      # lamba description do line mein
+                lines = gsplit(ds, BB, 31 * K, 500 * KX)
+                lines = lines[:1] + ([" ".join(lines[1:])] if len(lines) > 1 else [])
             for k_, ln in enumerate(lines):
-                T(482, y0 + sz * 0.88 + k_ * 28, ln, sz if len(lines) == 1 else 28, maxw=456)
+                T(652, y0 + sz * 0.95 + k_ * 34, ln, sz if len(lines) == 1 else 31, maxw=505)
             pk, pg = str(it.get("packages") or ""), str(it.get("packing") or "")
-            if step >= 50:
-                T(415, y0 + sz * 0.88, pk, 33, al="c", maxw=106); T(415, y0 + sz * 0.88 + 24, pg, 22, al="c", maxw=108)
+            if step >= 64:
+                T(580, y0 + sz * 0.95, pk, 38, al="c", maxw=112); T(580, y0 + sz * 0.95 + 31, pg, 26, al="c", maxw=114)
             else:
-                T(415, y0 + sz * 0.88, " ".join(x for x in (pk, pg) if x), sz, al="c", maxw=108)
-        # ---------- shart + copy ka naam ----------
-        T(711, 945, COPY, 32, al="c", maxw=440)
-        T(711, 986, "At. Owner's Risk", 29, RR, "c", hs=0.97)
-        FIT(497, 926, 1016, "The Company is not responsible for", 29, RR)
-        T(711, 1047, "Breakage & Leakage", 29, RR, "c", hs=0.97)
+                T(580, y0 + sz * 0.95, " ".join(x for x in (pk, pg) if x), sz * 0.9, al="c", maxw=114)
+        # LR book mein in cheezon ka khaana nahi hai: bhari hon to neeche chhoti line mein
+        extra = [f"{lab}: {v}" for lab, v in (("ટ્રક નં.", d.get("truck")), ("ઇન્વોઇસ નં.", d.get("invoice")), ("PO No.", d.get("po_no")), ("કિંમત", d.get("value"))) if str(v or "").strip()]
+        for i_, ln in enumerate(extra):
+            T(652, 1270 - 33 * (len(extra) - 1 - i_), ln, 25, maxw=318)
         # ---------- neeche ----------
-        FIT(370, 643, 1151, "Delivery : Pink Copy", 32, RR)
-        FIT(697, 857, 1151, "R. Signature", 32, RR)
-        FIT(900, 1158, 1149, f"For, {COMPANY.upper()}", 32)
+        FIT(133, 400, 1356, "ડીલીવરી : ગુલાબી કોપી", 37)
+        FIT(523, 746, 1356, "માલ લેનારની સહી", 37)
+        if len(copies) > 1:
+            T(1130, 1356, f"({COPY})", 29, al="c", maxw=360)
+        FIT(1522, 1811, 1356, "રસીદ બનાવનારની સહી", 37)
         if d.get("sign", True) and os.path.exists(SIGN):
-            c.drawImage(ImageReader(SIGN), X(925), Y(1124), 225 * K, 50 * K, preserveAspectRatio=True, anchor="c", mask="auto")
+            c.drawImage(ImageReader(SIGN), X(1540), Y(1330), 255 * KX, 44 * K, preserveAspectRatio=True, anchor="c", mask="auto")
         c.showPage()
     c.save()
     return fit_a4(buf.getvalue(), landscape=True)   # A4 page par, kinaron se andar
@@ -1208,6 +1317,7 @@ def reset_form():
             st.session_state[f"f_{p}_{i}"] = ""
     for k in KEYS:
         st.session_state["f_" + k] = ""
+    st.session_state["f_bc"] = cfg("BC_DEFAULT")
     st.session_state["f_ftype"] = "To Pay"; st.session_state["f_cweight"] = ""
     st.session_state["f_cnor_gst"] = ""; st.session_state["f_cnee_gst"] = ""; st.session_state["f_po"] = ""
     st.session_state["f_rate"] = ""; st.session_state["f_runit"] = "PKG"
@@ -1506,11 +1616,11 @@ def stamp_parts():
 
 def make_bill_pdf(d, b):
     """Tax Invoice - halke neele patte (colourful), A4."""
-    from reportlab.lib.utils import simpleSplit, ImageReader
-    from reportlab.pdfbase.pdfmetrics import stringWidth
+    from reportlab.lib.utils import ImageReader
+    simpleSplit, stringWidth = gsplit, gwidth      # Gujarati naam bhi sahi chhapein
     W, H = 595.0, 842.0
     buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=(W, H))
+    c = GuCanvas(buf, pagesize=(W, H))
     c.setTitle(f"Invoice {b.get('inv_no', '')}")
     BLUE, BLUE2, LINE = (0.78, 0.91, 0.96), (0.60, 0.82, 0.93), (0.18, 0.33, 0.47)
     NAVY, ORANGE, BLACK = (0.04, 0.22, 0.42), (0.04, 0.22, 0.42), (0, 0, 0)
@@ -1785,7 +1895,7 @@ def make_bill_pdf(d, b):
         for fs in (8.5, 8, 7.5, 7, 6.5, 6, 5.5):
             lh = fs + 2.5
             wraps = [wrap(str(x.get("descr", "")).upper(), B, fs, CX[3] - CX[2] - 10)[:4]
-                     + ([f"(HAMALI / OTHER CHARGES RS. {inr(num(x.get('extra')))} INCL.)"] if num(x.get("extra")) else []) for x in blines]
+                     + ([f"(HAMALI / SERVICE TAX / B. CHARGE RS. {inr(num(x.get('extra')))} INCL.)"] if num(x.get("extra")) else []) for x in blines]
             need = sum(max(1, len(w)) * lh + 4 for w in wraps)
             if need <= avail:
                 break
@@ -2155,7 +2265,7 @@ def bill_page():
         l4.text_input("Rate Rs.", key=f"bl_r_{k}", on_change=_rate_cb, args=(k,), placeholder="jaise 850",
                       help="Rate daalte hi Amount apne aap ban jaata hai (Quantity x Rate). Amount haath se bhi badal sakte hain.")
         l5.selectbox("Rate kis par", list(RATE_UNITS), key=f"bl_u_{k}", format_func=RATE_UNITS.get, on_change=_rate_cb, args=(k,))
-        l6.text_input("Charges Rs.", key=f"bl_x_{k}", on_change=_rate_cb, args=(k,), help="LR ke Hamali + S.C. + Other C. + P.F. + B.C. ka jod. Amount mein juda hua hai.")
+        l6.text_input("Charges Rs.", key=f"bl_x_{k}", on_change=_rate_cb, args=(k,), help="LR ke Hamali + Service Tax + B. Charge ka jod. Amount mein juda hua hai.")
         l3.text_input("Amount Rs.", key=f"bl_a_{k}")
         st.text_area(f"Description (LR {k})", key=f"bl_d_{k}", height=72)
     st.text_input("HSN/SAC", key="b_hsn")
@@ -2226,7 +2336,7 @@ def _pt_save_cb():
     if not nm:
         ss["ptmsg"] = ("error", "Party ka naam zaroori hai."); return
     if g and not GSTIN_RE.match(g):
-        ss["ptmsg"] = ("error", f"GSTIN {g} sahi nahi lag raha (15 akshar, jaise 24AFCPM2306J1ZT)."); return
+        ss["ptmsg"] = ("error", f"GSTIN {g} sahi nahi lag raha (15 akshar, jaise 24AWPPM4028H1ZF)."); return
     old = ss.get("pt_pick")
     try:
         if old and old not in ("__new__", _pkey(nm)):   # naam badla
@@ -2771,7 +2881,7 @@ def reports_page():
 # ---------- TRUCK REPORT: truck number daalo -> us truck mein loaded saari LR / maal ----------
 def _tkey(t):
     """GJ 09 AB-1234 = GJ09AB1234"""
-    return re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+    return re.sub(r"[^A-Z0-9]", "", str(t or "").translate(GU_DIG).upper())
 
 def load_day(r):
     """Maal truck mein kab chadha: 'load' karte waqt di hui date, warna LR ki date."""
@@ -2823,12 +2933,23 @@ def truck_totals(rows):
 
 def truck_pdf(rows, truck, period):
     """Truck Loading Report - A4 landscape, jitne page lagein."""
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether
+    from reportlab.platypus import Flowable, SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib import colors
     from xml.sax.saxutils import escape
     NAVY, HEAD, TOT = colors.HexColor("#102C5C"), colors.HexColor("#DCE6F5"), colors.HexColor("#FFF3D6")
-    P = lambda s, sz=8, b=False, al=0, col=colors.black: Paragraph(escape(str(s if s not in (None, "") else "-")),
+    class GuPara(Flowable):      # Gujarati text wali cell
+        def __init__(self, s, sz, b, al, col):
+            super().__init__(); self.s, self.sz, self.al, self.col = s, sz, al, col; self.f = "Helvetica-Bold" if b else "Helvetica"
+        def wrap(self, w, h):
+            self.w = w; self.ln = gsplit(self.s, self.f, self.sz, w)
+            return w, len(self.ln) * self.sz * 1.3
+        def draw(self):
+            self.canv.setFillColor(self.col); y = len(self.ln) * self.sz * 1.3
+            for ln in self.ln:
+                y -= self.sz * 1.3; lw = gwidth(ln, self.f, self.sz); k = min(1, self.w / lw) if lw else 1
+                gdraw(self.canv, (self.w - lw * k) * self.al / 2, y + self.sz * 0.3, ln, self.f, self.sz, k)
+    P = lambda s, sz=8, b=False, al=0, col=colors.black: GuPara(str(s), sz, b, al, col) if GU_RE.search(str(s)) else Paragraph(escape(str(s if s not in (None, "") else "-")),
         ParagraphStyle("p", fontName="Helvetica-Bold" if b else "Helvetica", fontSize=sz, leading=sz * 1.22, alignment=al, textColor=col))
     t = truck_totals(rows); buf = io.BytesIO()
     W = 842 - 48
@@ -2874,7 +2995,7 @@ def truck_pdf(rows, truck, period):
         tail = [KeepTogether([pair, Spacer(1, 42), sg])]
     else:
         tail = [dt_, Spacer(1, 10), KeepTogether([at, Spacer(1, 42), sg])]
-    doc.build([tb, Spacer(1, 12)] + tail, onFirstPage=deco, onLaterPages=deco)
+    doc.build([tb, Spacer(1, 12)] + tail, onFirstPage=deco, onLaterPages=deco, canvasmaker=GuCanvas)
     return buf.getvalue()
 
 def truck_xlsx(rows, truck, period):
@@ -3199,6 +3320,10 @@ if page == "Naya LR":
     if st.session_state.get("edit_lr"):
         st.info(f"✏️ Edit mode: LR {st.session_state['edit_lr']} - badlav karke PDF download karein, LR apne aap update ho jaayega.")
     _g = st.session_state.get("audio_gen", 0)
+    st.session_state["lr_lang"] = lr_lang()
+    st.radio("Party, jagah aur maal ke naam kis lipi mein?", ["en", "gu"], key="lr_lang", horizontal=True, on_change=_lang_cb,
+             format_func={"en": "English (Himatnagar)", "gu": "ગુજરાતી (હિંમતનગર)"}.get,
+             help="Bola hua isi lipi mein bharega aur From / To ki list bhi isi mein aayegi. Haath se dono mein type kar sakte hain.")
     st.audio_input("🎤 Mic dabake bolein, phir rok dein", key=f"mic_{_g}")
     st.file_uploader("📁 Ya voice file upload karein (WhatsApp voice note, mp3, m4a, wav, ogg, opus)",
                      type=["wav", "mp3", "m4a", "aac", "ogg", "opus", "oga", "flac"], key=f"upl_{_g}")
@@ -3228,7 +3353,7 @@ if page == "Naya LR":
                       placeholder="ek baar daalne par yaad rahega")
         g = str(st.session_state.get(gk, "")).strip()
         if g and not GSTIN_RE.match(g):
-            n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 24AFCPM2306J1ZT)")
+            n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 24AWPPM4028H1ZF)")
     c1, c2 = st.columns(2)
     _pl = place_names()
     for col_, k, lab in ((c1, "frm", "From"), (c2, "to", "To")):
@@ -3257,8 +3382,8 @@ if page == "Naya LR":
         if i == 0:   # Actual / Charged weight sirf pehle item ke saath; 2nd, 3rd item mein khaali
             w1.text_input("Weight Actual", key="f_weight", placeholder="2 MT / 500 KG / Fixed", on_change=_lr_rate_cb,
                           help="Unit saath mein likhein: 2 MT, 500 KG ya Fixed. Sirf number likha to KG maana jaayega.")
-            w2.text_input("Weight Charged", key="f_cweight", on_change=_lr_rate_cb, placeholder=wtxt({"weight": _wtext, "wunit": _wunit}, "cweight"),
-                          help="Khaali chhodein to sirf unit (KG / MT / FIXED) chhapega. Alag charged weight ho to likhein, rate usi par lagega.")
+            w2.text_input("Weight Charged", key="f_cweight", on_change=_lr_rate_cb, placeholder="alag ho to hi",
+                          help="Khaali chhod sakte hain. Alag charged weight ho to likhein: LR par chhapega aur rate usi par lagega.")
     i1, i2 = st.columns(2)
     i1.button("➕ Item jodein", use_container_width=True, on_click=add_item, disabled=st.session_state["n_items"] >= MAXI)
     i2.button("➖ Aakhri item hatayein", use_container_width=True, on_click=del_item, disabled=st.session_state["n_items"] <= 1)
@@ -3269,9 +3394,10 @@ if page == "Naya LR":
     if num(st.session_state.get("f_rate")):
         r3.caption(f"Freight = {(format(pkg_count({'items': get_items(st.session_state)}), 'g') if st.session_state['f_runit'] == 'PKG' else st.session_state.get('f_cweight') or st.session_state.get('f_weight')) or '?'} x Rs {st.session_state['f_rate']} {RATE_UNITS[st.session_state['f_runit']].lower()}")
     c1, c2, c3 = st.columns(3)
-    c1.selectbox("Freight", ["To Pay", "Paid", "TBB"], key="f_ftype")
+    c1.selectbox("Freight", ["To Pay", "TBB", "Paid"], key="f_ftype", format_func=lambda v: "To be Bill (TBB)" if v == "TBB" else v)
     c2.text_input("Freight Rs.", key="f_freight"); c3.text_input("Advance Rs.", key="f_advance")
-    for col_, (k, lab) in zip(st.columns(len(CHARGES)), CHARGES):
+    _ch = [x for x in CHARGES if x[0] not in OLD_CHARGES or num(st.session_state["f_" + x[0]])]
+    for col_, (k, lab) in zip(st.columns(len(_ch)), _ch):
         col_.text_input(lab, key="f_" + k, placeholder="Rs.")
     c1, c2 = st.columns(2)
     c1.text_input("Value", key="f_value")
@@ -3378,13 +3504,16 @@ if page == "Saved LR":
 
 if page == "Company Details":
     st.caption("Ye details LR ke PDF mein upar chhapti hain. Badalkar Save karein.")
-    FIELDS = [("COMPANY_NAME", "Company ka naam", ""), ("COMPANY_ADDRESS", "Head Office ka address", ""),
-              ("CONTACT", "Head Office par kiska naam (jaise Matin)", ""), ("MOBILES", "Head Office mobile (ek se zyada ho to comma se alag)", ""),
-              ("GSTIN", "GSTIN", ""), ("EMAIL", "Email (bill par)", ""),
-              ("TAGLINE", "LR ke dabbe ki pehli line (jagah ke naam, comma se alag - From/To dropdown mein bhi yahi aate hain)", ""),
-              ("TAGLINE2", "LR ke dabbe ki doosri line", ""),
+    FIELDS = [("GSTIN", "GSTIN (LR aur bill dono par)", ""),
+              ("GU_NAME", "LR: company ka naam (Gujarati)", ""), ("JURISDICTION", "LR: sabse upar ki line", ""),
+              ("GU_HEAD", "LR: naam ke neeche ki line", ""), ("GU_ADDRESS", "LR: head office ka address aur mobile (Gujarati)", ""),
+              ("GU_ROUTE1", "LR: dabbe ki pehli line (jagah ke naam, comma se alag - Gujarati From/To list bhi yahi hai)", ""),
+              ("GU_ROUTE2", "LR: dabbe ki doosri line", ""), ("BC_DEFAULT", "B. Charge jo har nayi LR mein apne aap aaye (Rs.; 0 = nahi)", ""),
+              ("COMPANY_NAME", "Bill aur report: company ka naam (English)", ""), ("COMPANY_ADDRESS", "Bill aur report: address (English)", ""),
+              ("MOBILES", "Bill aur report: mobile (ek se zyada ho to comma se alag)", ""), ("EMAIL", "Email (bill par)", ""),
+              ("TAGLINE", "English From/To list (jagah ke naam, comma se alag)", ""),
               ("LR_COPIES", "LR ki copies (comma se alag; har copy ka alag page)", DEFAULTS["LR_COPIES"]),
-              ("APP_URL", "App ka online link (QR scan par LR isi se khulega, jaise https://xxxx.streamlit.app)", ""), ("LR_PREFIX", "LR number ka prefix (khaali = sirf number, jaise 6927)", ""),
+              ("APP_URL", "App ka online link (QR scan par LR isi se khulega, jaise https://xxxx.streamlit.app)", ""), ("LR_PREFIX", "LR number ka prefix (khaali = sirf number, jaise 3601)", ""),
               ("LR_START", "Pehla LR number (is software se banne wala)", ""),
               ("WA_TO", "WhatsApp number jis par LR PDF jaana hai (country code ke saath)", "916353104079"),
               ("BILL_PREFIX", "Bill number ka prefix (jaise FT26-27/)", "INV/"),
@@ -3393,11 +3522,11 @@ if page == "Company Details":
               ] + BANK_FIELDS
     with st.form("company"):
         vals = {k: st.text_input(lab, value=cfg(k, dflt), key="cfg_" + k) for k, lab, dflt in FIELDS}
-        vals["BOOKING_OFFICES"] = st.text_area("Booking Offices (LR ki baayin patti). Office ka naam # se shuru karein, neeche uska pata", value=cfg("BOOKING_OFFICES"),
-                                               key="cfg_BOOKING_OFFICES", height=320)
+        vals["GU_OFFICES"] = st.text_area("LR ki baayin patti: # = office ka naam (:: :: ke beech), ## = mota likha hua, baaki = pata aur mobile", value=cfg("GU_OFFICES"),
+                                               key="cfg_GU_OFFICES", height=420)
         logo = st.file_uploader("Logo (png/jpg) - LR ke upar-baayen kone mein lagega", type=["png", "jpg", "jpeg"])
         stamp_up = st.file_uploader("Rubber stamp (png/jpg) - bill par sign ke saath lagega", type=["png", "jpg", "jpeg"])
-        sign_up = st.file_uploader("Digital signature (png/jpg) - LR aur bill par company ke naam ke saath lagega", type=["png", "jpg", "jpeg"])
+        sign_up = st.file_uploader("Digital signature (png/jpg) - LR par 'રસીદ બનાવનારની સહી' ke upar aur bill par lagega", type=["png", "jpg", "jpeg"])
         if st.form_submit_button("💾 Save Company Details", use_container_width=True):
             with db() as c:
                 for k, v in vals.items():

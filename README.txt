@@ -10,18 +10,22 @@ LAPTOP PAR CHALANA (Windows)
 5. "Shortcut to Desktop.bat" chalane se Desktop par "Fojdar LR" ka icon ban jaata hai.
 
 ONLINE (Streamlit Cloud)
-- Saari files GitHub par daalein (secrets.toml kabhi nahi). Pehle SUPABASE_SETUP.txt padhein, warna LR restart par mit jaayengi.
+- Saari files GitHub par daalein (secrets.toml kabhi nahi). gujarati_*.ttf font files bhi zaroori hain. Pehle SUPABASE_SETUP.txt padhein, warna LR restart par mit jaayengi.
 
 LR BANANA
 - Mic se bolein, voice file daalein ya type karein > "Form bharein" > check karein > "Save + PDF" ya "Save + Print".
+- LR Gujarati book jaise format mein chhapti hai. Naam English ya Gujarati dono mein likh sakte hain.
+  Form ke upar lipi chunein: English ya Gujarati. Bola hua usi lipi mein bharega.
 - Consignor, Consignee, From, To aur Truck - sab ke dropdown hain. Ek baar daala naam agli baar dropdown mein aata hai.
 - Rate daalte hi Freight ban jaata hai: Per Package, Per KG, Per MT ya Fixed.
-- Hamali, S.C., Other C., P.F., B.C. alag khaane mein. Total = Freight + ye sab.
-- Freight type To Pay / Paid / TBB: LR ke daayein column ki heading mein wahi chhapta hai.
-- Weight Charged khaali chhodein to sirf unit (KG / MT) chhapega; alag charged weight ho to likh dein.
+- Hamali, Service Tax, B. Charge alag khaane mein. Kul = Bhadu + ye sab.
+- B. Charge har nayi LR mein 5 apne aap aata hai. Badalna ho to Company Details mein, ya LR mein hi badal dein.
+- To Pay / To be Bill / Paid: jo chunenge, LR ke "Vigat" khaane mein usi par nishaan lagega.
+- Weight Charged khaali chhod sakte hain; alag charged weight ho to likh dein, LR par chhap jaayega.
 - Truck No., Invoice No., PO No. aur party GSTIN chhapi LR book mein nahi hain. Bhare hon to LR par chhoti line mein aate hain.
-- LR number 6927 se shuru hai. Badalna ho to Company Details > "Pehla LR number".
-- Copies: Consignor, Consignee, Driver, Transporter (ya sirf 1). Naam Company Details mein badal sakte hain.
+- LR number 3601 se shuru hai. Badalna ho to Company Details > "Pehla LR number".
+  Beech mein 1000 se zyada aage ka number lagana ho to bhi wahin badlein.
+- Copies: 4 (Mokalnar, Maal lenar, Driver, Office) ya sirf 1. Naam Company Details mein badal sakte hain.
 
 TRUCK REPORT
 - Menu > "Truck Report" > truck number chunein. Us truck ki aakhri loading ki saari LR apne aap dikhti hain.
@@ -44,4 +48,5 @@ PEHLI BAAR YE BHAREIN (Company Details page)
 - Bill number ka prefix aur pehla bill number.
 
 BACKUP: laptop par saara data lr.db file mein hai - ise copy karke rakhein.
-UPDATE: sirf app.py badlein. lr.db aur .streamlit\secrets.toml ko na chhedein.
+UPDATE (purane English format se): app.py, requirements.txt aur teeno gujarati_*.ttf files daalein,
+phir run.bat chalayein. lr.db aur .streamlit\secrets.toml ko na chhedein.
