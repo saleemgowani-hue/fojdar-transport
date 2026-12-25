@@ -116,7 +116,7 @@ def _chk(r):
         raise RuntimeError(f"Supabase {r.status_code}: {r.text[:300]}")
 
 def lr_pack(d):
-    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst", "po_no", "rate", "runit", "load_date"]}
+    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst", "po_no", "rate", "runit", "load_date", "branch"]}
     o["sign"] = bool(d.get("sign", True)); o["items"] = d.get("items") or []
     if d.get("bill"):
         o["bill"] = d["bill"]
@@ -139,44 +139,134 @@ def _from_row(r):
     d["_updated"] = r.get("updated") or r.get("created") or ""
     return d
 
-def lr_all():
-    """Saare saved LR, sabse naya pehle."""
-    sb = _sb()
-    if sb:
-        import requests
-        r = requests.get(sb[0] + f"/rest/v1/{SB_TABLE}?select=lr_no,data,updated&order=updated.desc&limit=2000", headers=sb[1], timeout=20)
+# ---------- LR ki list: online par sirf badli hui LR mangwate hain, isliye hazaaron LR aur kai branch par bhi tez ----------
+def _sb_rows(params):
+    """Supabase ek baar mein 1000 tak hi row deta hai - saare page lao."""
+    import requests
+    sb = _sb(); out = []; h = dict(sb[1]); h["Prefer"] = "count=exact"
+    while True:
+        r = requests.get(sb[0] + f"/rest/v1/{SB_TABLE}", headers=h, timeout=30,
+                         params={"select": "lr_no,data,updated", "order": "lr_no.asc", "limit": 1000, "offset": len(out), **params})
         _chk(r)
-        return [_from_row({"data": x["data"], "updated": x.get("updated")}) for x in r.json() if not str(x.get("lr_no", "")).startswith("__")]
+        page_ = r.json(); out += page_
+        try:
+            total = int(r.headers.get("Content-Range", "").split("/")[-1])
+        except ValueError:
+            total = len(out) + (1 if page_ else 0)
+        if not page_ or len(out) >= total:
+            return out
+
+@st.cache_resource
+def _store():
+    import threading
+    return {"rows": {}, "list": [], "full": 0.0, "at": 0.0, "wm": "", "lock": threading.RLock()}
+
+def lr_sync(force=False):
+    import time
+    s = _store()
+    with s["lock"]:
+        now = time.time()
+        if s["full"] and not force and now - s["at"] < 4:
+            return s
+        wm = (dt.datetime.utcnow() - dt.timedelta(minutes=2)).isoformat(timespec="seconds") + "Z"
+        if not s["full"] or now - s["full"] > 600:      # 10 minute mein ek baar poori list (doosri jagah se mitayi gayi LR ke liye)
+            rows, s["rows"], s["full"] = _sb_rows({}), {}, now
+        else:
+            rows = _sb_rows({"updated": "gte." + s["wm"]})
+        ch = False
+        for x in rows:
+            no = str(x.get("lr_no", ""))
+            if not no.startswith("__") and (s["rows"].get(no) or {}).get("_raw") != x["data"]:
+                d = _from_row({"data": x["data"], "updated": x.get("updated")}); d["_raw"] = x["data"]
+                s["rows"][no] = d; ch = True
+        if ch or s["full"] == now:
+            s["list"] = sorted(s["rows"].values(), key=lambda d: d["_updated"], reverse=True)
+        s["at"], s["wm"] = now, wm
+        return s
+
+def lr_raw():
+    """SAARI branch ki LR (sirf andar ke kaam ke liye: number / duplicate / party list). Page par lr_all() hi use karein."""
+    if _sb():
+        return [dict(x) for x in lr_sync()["list"]]
     with db() as c:
         c.row_factory = sqlite3.Row
         rows = [dict(x) for x in c.execute("select * from lr order by coalesce(updated, created) desc, id desc")]
     return [_from_row(x) for x in rows]
+
+# ---------- Branch aur login ka adhikaar ----------
+BR_KEY = "__BRANCHES__"
+
+@st.cache_data(ttl=20, show_spinner=False)
+def _br_json():
+    return kv_get(BR_KEY) or "{}"
+
+def branches():
+    """{id: {name, pw, start, prefix, off}}"""
+    return json.loads(_br_json())
+
+def branches_save(b):
+    kv_set(BR_KEY, json.dumps(b, ensure_ascii=False)); _br_json.clear()
+
+def is_super():
+    return st.session_state.get("role") == "super"
+
+def my_branch():
+    return str(st.session_state.get("branch") or "")
+
+def br_name(bid):
+    if not bid:
+        return "Bina branch"
+    return branches().get(bid, {}).get("name", bid)
+
+def can_see(d):
+    return is_super() or (st.session_state.get("role") == "admin" and bool(my_branch()) and d.get("branch", "") == my_branch())
+
+def lr_all():
+    """Jo LR is login ko dikhni chahiye: branch admin = sirf apni branch; super admin = sab (upar chuni hui branch)."""
+    v = st.session_state.get("vb", "*") if is_super() else "*"
+    return [x for x in lr_raw() if can_see(x) and (v == "*" or (x.get("branch") or "") == v)]
 
 def _norm_no(no):
     return str(no or "").strip().upper()
 
 def lr_exists(no):
     n = _norm_no(no)
-    return bool(n) and any(_norm_no(x["lr_no"]) == n for x in lr_all())
+    if _sb():
+        lr_sync(force=True); lr_numbers.clear()      # doosri branch ne abhi-abhi banayi ho to bhi pata chale
+    return bool(n) and any(_norm_no(x["lr_no"]) == n for x in lr_raw())
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=5, show_spinner=False)
 def lr_numbers():
-    """Live duplicate warning ke liye saved LR numbers (1 min cache, save par turant refresh)."""
+    """Live duplicate warning ke liye saved LR numbers (5 sec cache, save par turant refresh)."""
     try:
-        return {_norm_no(x["lr_no"]) for x in lr_all()}
+        return {_norm_no(x["lr_no"]) for x in lr_raw()}
     except Exception:
         return set()
 
 def lr_get(no):
-    """Ek saved LR (ya None)."""
+    """Ek saved LR (ya None). Branch admin ko sirf apni branch ki milti hai."""
     n = _norm_no(no)
     try:
-        return next((x for x in lr_all() if _norm_no(x["lr_no"]) == n), None)
+        return next((x for x in lr_raw() if _norm_no(x["lr_no"]) == n and can_see(x)), None)
     except Exception:
         return None
 
-def lr_save(d):
-    """Naya LR jodta hai ya wahi LR number ho to usi ko update karta hai."""
+def lr_save(d, new=False):
+    """new=True: sirf nayi LR (number pehle se ho to error). Warna wahi LR update."""
+    if not st.session_state.get("role"):
+        raise PermissionError("Pehle login karein.")
+    n_ = _norm_no(d.get("lr_no"))
+    if n_.startswith("__"):
+        raise RuntimeError("LR number '__' se shuru nahi ho sakta.")
+    cur = next((x for x in lr_raw() if _norm_no(x["lr_no"]) == n_), None)
+    if cur and not can_see(cur):
+        raise PermissionError(f"LR {d['lr_no']} doosri branch ki hai, use badal nahi sakte.")
+    d = dict(d)
+    if not is_super():
+        d["branch"] = my_branch()
+    elif "branch" not in d:
+        d["branch"] = (cur or {}).get("branch", "")
+    taken = f"LR {d['lr_no']} abhi-abhi ban chuki hai (shayad doosri branch se). LR save NAHI hui, PDF download ho gayi ho to use na karein. Agla number lagakar dobara save karein."
     if "bill" not in d or "billed_in" not in d:   # LR edit karne par uska bill / bill ka link na mite
         old = lr_get(d.get("lr_no")) or {}
         d = dict(d)
@@ -194,12 +284,18 @@ def lr_save(d):
     sb = _sb()
     if sb:
         import requests
-        h = dict(sb[1]); h["Prefer"] = "resolution=merge-duplicates"
-        r = requests.post(sb[0] + f"/rest/v1/{SB_TABLE}?on_conflict=lr_no", headers=h, timeout=20,
+        h = dict(sb[1])
+        if not new:
+            h["Prefer"] = "resolution=merge-duplicates"
+        r = requests.post(sb[0] + f"/rest/v1/{SB_TABLE}" + ("" if new else "?on_conflict=lr_no"), headers=h, timeout=20,
                           json={"lr_no": d["lr_no"], "data": data, "updated": dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"})
+        if new and r.status_code == 409:
+            lr_sync(force=True); lr_numbers.clear()
+            raise RuntimeError(taken)
         _chk(r)
+        lr_sync(force=True)
         lr_numbers.clear()
-        party_names.clear(); place_names.clear(); truck_names.clear()
+        party_names.clear(); _place_names.clear(); truck_names.clear()
         remember_gst(d)
         return
     cols = ["lr_no", "date", "consignor", "consignee", "frm", "to_", "truck", "packages", "packing", "descr",
@@ -207,31 +303,41 @@ def lr_save(d):
     vals = [wtxt(d, "weight") if c_ == "weight" else wtxt(d, "cweight") if c_ == "cweight" else d.get("to" if c_ == "to_" else c_, "") for c_ in cols]
     vals += [json.dumps(d.get("items") or [], ensure_ascii=False), data, now]
     with db() as c:
+        c.execute("begin immediate")
         row = c.execute("select id from lr where lr_no=?", (d["lr_no"],)).fetchone()
+        if row and new:
+            raise RuntimeError(taken)
         if row:
             c.execute("update lr set " + ",".join(f"{x}=?" for x in cols + ["items", "data", "updated"]) + " where id=?", vals + [row[0]])
         else:
             c.execute(f"insert into lr({','.join(cols)},items,data,updated,created) values({','.join('?' * (len(cols) + 4))})", vals + [now])
     lr_numbers.clear()
-    party_names.clear(); place_names.clear(); truck_names.clear()
+    party_names.clear(); _place_names.clear(); truck_names.clear()
     remember_gst(d)
 
-def next_lr_no():
-    pre = cfg("LR_PREFIX", "")
+def next_lr_no(bid=None):
+    """Branch ki apni series ho (Branches page) to usse, warna sabki common series se agla number."""
+    bid = bid if bid is not None else (st.session_state.get("nb") or "" if is_super() else my_branch())
     try:
-        start = int(cfg("LR_START", "1") or 1)
+        br = branches(); rows = lr_raw()
+    except Exception:
+        br, rows = {}, []
+    own = lambda k: bool(br.get(k, {}).get("start"))
+    pre, start = (br[bid].get("prefix", ""), br[bid]["start"]) if own(bid) else (cfg("LR_PREFIX", ""), cfg("LR_START", "1"))
+    try:
+        start = int(start or 1)
     except ValueError:
         start = 1
     pat = re.compile(re.escape(pre) + r"(\d+)$", re.I)
-    try:
-        nums = [int(m.group(1)) for x in lr_all() if (m := pat.match(str(x["lr_no"]).strip()))]
-    except Exception:
-        nums = []
+    nums = {int(m.group(1)) for x in rows if ((x.get("branch", "") == bid) if own(bid) else not own(x.get("branch", ""))) and (m := pat.match(str(x["lr_no"]).strip()))}
     # Pehle LR number se aage ki series. Bahut door ka number (jaise purani book ka 6927) series nahi todta.
     last = start - 1
-    for n in sorted(set(nums)):
+    for n in sorted(nums):
         if last < n <= last + 1000:
             last = n
+    used = {_norm_no(x["lr_no"]) for x in rows}
+    while _norm_no(f"{pre}{last + 1}") in used:      # doosri series ka number beech mein aa jaaye to chhod do
+        last += 1
     return f"{pre}{last + 1}"
 
 def lr_total(d):
@@ -289,12 +395,12 @@ def transcribe(audio_bytes, mime="audio/wav", name="voice.wav"):
     return r.text
 
 def lr_lang():
-    return "gu" if cfg("LR_LANG", "en") == "gu" else "en"
+    return "gu" if (cfg("LR_LANG:" + my_branch()) or cfg("LR_LANG", "en")) == "gu" else "en"
 
 def _lang_cb():
     with db() as c:
-        c.execute("insert or replace into settings values('LR_LANG', ?)", (st.session_state["lr_lang"],))
-    place_names.clear()
+        c.execute("insert or replace into settings values(?, ?)", ("LR_LANG:" + my_branch(), st.session_state["lr_lang"]))
+    _place_names.clear()
 
 def _prompt():
     return PROMPT if lr_lang() == "en" else PROMPT.replace("Write names in English letters.",
@@ -351,7 +457,7 @@ def remember_gst(d):
                     rec["state"] = code
                 p[_pkey(nm)] = rec; changed = True
         if changed:
-            kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); place_names.clear(); truck_names.clear()
+            kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); _place_names.clear(); truck_names.clear()
     except Exception:
         pass   # GST yaad na rahe to bhi LR save ho jaana chahiye
 
@@ -381,7 +487,7 @@ def party_names():
     except Exception:
         pass
     try:
-        for x in lr_all():
+        for x in lr_raw():
             add(x.get("consignor")); add(x.get("consignee"))
     except Exception:
         pass
@@ -393,11 +499,11 @@ def party_names():
     return sorted(seen.values(), key=str.upper)
 
 @st.cache_data(ttl=60, show_spinner=False)
-def place_names():
+def _place_names(lang):
     """From / To dropdown ke liye purane LR ki jagah ke naam."""
-    seen = {_pkey(n): n for n in (["અમદાવાદ"] if lr_lang() == "gu" else ["Ahmedabad"]) + [x.strip() for x in cfg("GU_ROUTE1" if lr_lang() == "gu" else "TAGLINE").split(",")] if n}
+    seen = {_pkey(n): n for n in (["અમદાવાદ"] if lang == "gu" else ["Ahmedabad"]) + [x.strip() for x in cfg("GU_ROUTE1" if lang == "gu" else "TAGLINE").split(",")] if n}
     try:
-        for x in lr_all():
+        for x in lr_raw():
             for n in (x.get("frm"), x.get("to")):
                 n = re.sub(r"\s+", " ", str(n or "")).strip()
                 if n and _pkey(n) not in seen:
@@ -406,11 +512,14 @@ def place_names():
         pass
     return sorted(seen.values(), key=str.upper)
 
+def place_names():
+    return _place_names(lr_lang())
+
 @st.cache_data(ttl=60, show_spinner=False)
 def truck_names():
     seen = {}
     try:
-        for x in lr_all():
+        for x in lr_raw():
             if _tkey(x.get("truck")):
                 seen.setdefault(_tkey(x["truck"]), str(x["truck"]).strip().upper())
     except Exception:
@@ -479,8 +588,24 @@ def init():
     st.session_state.setdefault("f_date", dt.date.today())
     st.session_state.setdefault("f_cnor_gst", ""); st.session_state.setdefault("f_cnee_gst", ""); st.session_state.setdefault("f_po", "")
     st.session_state.setdefault("f_rate", ""); st.session_state.setdefault("f_runit", "PKG")
-    if not st.session_state["f_lr_no"]:
-        st.session_state["f_lr_no"] = next_lr_no()
+    ss = st.session_state
+    if not ss["f_lr_no"]:
+        ss["edit_lr"] = None        # form khaali ho gaya (doosre page se wapas): ab ye nayi LR hai
+    if is_super() and ss.get("nb") not in [""] + list(branches()):
+        ss["nb"] = ""
+    # number khaali ho, ya app ka diya hua number isi beech doosri branch ne le liya ho: agla lagao
+    if not ss["f_lr_no"] or (ss["f_lr_no"] == ss.get("auto_no") and not ss.get("edit_lr") and _norm_no(ss["f_lr_no"]) in lr_numbers()):
+        ss["f_lr_no"] = ss["auto_no"] = next_lr_no()
+
+def _next_no_cb():
+    st.session_state["f_lr_no"] = st.session_state["auto_no"] = next_lr_no()
+
+def _nb_cb():
+    """Super Admin ne LR ki branch badli: nayi LR ho to us branch ki series ka number."""
+    ss = st.session_state
+    ss["nb"] = ss["nb_w"]
+    if not ss.get("edit_lr") and ss.get("f_lr_no") == ss.get("auto_no"):
+        _next_no_cb()
 
 LABEL = {"lr_no": "LR No.", "consignor": "Consignor", "consignee": "Consignee", "frm": "From", "to": "To",
          "truck": "Truck No.",
@@ -1248,10 +1373,17 @@ def save_current(d, auto=False):
         return False
     try:
         if lr_exists(no) and ss.get("edit_lr") != no:
-            ss["msg2"] = ("error", f"LR {no} pehle se saved hai, naya save nahi hua. LR number badlein, ya 'Saved LR' se use edit karein.")
+            ss["msg2"] = ("error", f"LR {no} pehle se saved hai, naya save nahi hua (PDF download ho gayi ho to use na karein). Form mein naya number dekhkar dobara Save karein, ya 'Saved LR' se use edit karein.")
             return False
         was = ss.get("edit_lr") == no
-        lr_save(d)
+        old = lr_get(no) if was else None
+        if was and not old:
+            ss["msg2"] = ("error", f"LR {no} ab saved list mein nahi hai (Super Admin ne delete ki hogi). Save nahi hua."); return False
+        d = dict(d); bid = (ss.get("nb") or "") if is_super() else my_branch()
+        if old and (old.get("branch") or "") != bid:      # Super Admin ne branch badli: bill se judi LR bhi saath
+            move_branch(no, bid)
+        d["branch"] = bid
+        lr_save(d, new=not was)
         ss["edit_lr"] = no
         ss["msg2"] = ("success", f"LR {no} " + ("update ho gaya." if was else "save ho gaya."))
         return True
@@ -1293,6 +1425,7 @@ def edit_lr_cb(d):
         ss["f_date"] = dt.date.fromisoformat(str(d.get("date")))
     except ValueError:
         ss["f_date"] = dt.date.today()
+    ss["nb"] = d.get("branch") or ""
     ss["edit_lr"] = d["lr_no"]
     ss["page"] = "Naya LR"
 
@@ -1446,17 +1579,17 @@ def bill_party_save(name, addr, gstin, state, tax):
     rec = dict(p.get(_pkey(name), {}))
     rec.update({"name": str(name).strip(), "addr": addr, "gstin": str(gstin).strip().upper(), "state": state, "tax": tax})
     p[_pkey(name)] = rec
-    kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); place_names.clear(); truck_names.clear()
+    kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); _place_names.clear(); truck_names.clear()
 
 def bill_party_delete(name):
     p = bill_parties()
     if p.pop(_pkey(name), None) is not None:
-        kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); place_names.clear(); truck_names.clear()
+        kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False)); party_names.clear(); _place_names.clear(); truck_names.clear()
 
 def bill_numbers(skip_lr=None, rows=None):
     out = {}
     try:
-        for x in (rows if rows is not None else lr_all()):
+        for x in (rows if rows is not None else lr_raw()):
             b = x.get("bill") or {}
             if b.get("inv_no") and _norm_no(x["lr_no"]) != _norm_no(skip_lr):
                 out[_norm_no(b["inv_no"])] = x["lr_no"]
@@ -2055,6 +2188,8 @@ def open_bill_cb(lr_no):
     bi = (lr_get(lr_no) or {}).get("billed_in") or {}
     if bi.get("lr"):
         lr_no = bi["lr"]   # ye LR kisi aur LR ke bill mein hai - wahi bill kholo
+    if st.session_state.get("vb", "*") not in ("*", (lr_get(lr_no) or {}).get("branch") or ""):
+        st.session_state["vb"] = "*"
     st.session_state["bill_lr"] = lr_no
     st.session_state["b_for"] = None
     st.session_state["page"] = "🧾 Bill"
@@ -2211,14 +2346,14 @@ def bill_page():
         st.info(f"LR {d['lr_no']} pehle se bill {bi.get('inv_no')} mein hai (LR {bi['lr']} ke saath).")
         st.button(f"🧾 Bill {bi.get('inv_no')} kholein", type="primary", on_click=open_bill_cb, args=(bi["lr"],))
         return
-    if ss.get("b_for") != d["lr_no"]:
+    if ss.get("b_for") != d["lr_no"] or "b_inv_no" not in ss:     # doosre page se wapas aaye to bhi poora bill dobara bharo
         _load_bill_state(d)
     if d.get("bill"):
         st.caption(f"Is LR ka bill {d['bill'].get('inv_no')} pehle se bana hai - badlaav karke dobara save/download kar sakte hain.")
     # kai LR ka ek bill: wahi LR jinka apna bill nahi hai aur jo kisi aur bill mein nahi judi
     def _free(r):
-        if r["lr_no"] == d["lr_no"] or r.get("bill"):
-            return False
+        if r["lr_no"] == d["lr_no"] or r.get("bill") or (r.get("branch") or "") != (d.get("branch") or ""):
+            return False        # ek bill mein ek hi branch ki LR
         bi_ = r.get("billed_in") or {}
         return not bi_ or _norm_no(bi_.get("lr")) == _norm_no(d["lr_no"])
     free = [r["lr_no"] for r in rows if _free(r)]
@@ -2233,7 +2368,7 @@ def bill_page():
     c1, c2 = st.columns(2)
     c1.text_input("Invoice No.", key="b_inv_no")
     c2.date_input("Bill Date", key="b_inv_date", format="DD-MM-YYYY")
-    used = bill_numbers(skip_lr=d["lr_no"], rows=rows)
+    used = bill_numbers(skip_lr=d["lr_no"])
     if _norm_no(ss["b_inv_no"]) in used:
         st.warning(f"⚠️ Invoice No {ss['b_inv_no']} pehle se LR {used[_norm_no(ss['b_inv_no'])]} ke bill mein hai! Doosra number daalein.")
 
@@ -2313,6 +2448,8 @@ def bill_page():
     if "bmsg" in ss:
         kind, txt = ss.pop("bmsg")
         getattr(st, kind)(txt)
+    if d.get("bill"):
+        delete_box("bill", d["lr_no"], f"Bill {d['bill'].get('inv_no')}", "LR rahegi, sirf bill hatega.")
     with st.expander("👁️ Bill ka preview"):
         try:
             st.image(pdf_to_png(pdf), use_container_width=True)
@@ -2352,7 +2489,7 @@ def _pt_save_cb():
 def _pt_del_cb():
     ss = st.session_state
     k = ss.get("pt_pick")
-    if k and k != "__new__":
+    if is_super() and k and k != "__new__":
         try:
             bill_party_delete(k); ss["ptmsg"] = ("success", "Party hata di.")
             ss["pt_pick"] = "__new__"; _pt_load_cb()
@@ -2394,7 +2531,7 @@ def parties_page():
         st.text_area("Address (bill par chhapega)", key="pt_addr", height=80)
         st.radio("Bill mein GST", list(TAX_OPTS), key="pt_tax", format_func=lambda k: TAX_OPTS[k], horizontal=True)
         st.form_submit_button("💾 Party save karein", type="primary", use_container_width=True, on_click=_pt_save_cb)
-    if ss.get("pt_pick") not in (None, "__new__"):
+    if is_super() and ss.get("pt_pick") not in (None, "__new__"):
         st.button("🗑️ Ye party hatayein", on_click=_pt_del_cb)
     if "ptmsg" in ss:
         kind, txt = ss.pop("ptmsg"); getattr(st, kind)(txt)
@@ -2403,6 +2540,11 @@ def parties_page():
 REG_KEY = "__LR_REGISTER__"
 
 def reg_manual():
+    """Is login ko dikhne wali haath se jodi LR."""
+    v = st.session_state.get("vb", "*") if is_super() else "*"
+    return [m for m in reg_all() if can_see(m) and (v == "*" or (m.get("branch") or "") == v)]
+
+def reg_all():
     try:
         return json.loads(kv_get(REG_KEY) or "[]")
     except Exception:
@@ -2419,11 +2561,13 @@ def reg_rows(include_saved=True):
             for x in lr_all():
                 out.append({"date": str(x.get("date", "")), "lr_no": x["lr_no"], "consignor": x.get("consignor", ""),
                             "consignee": x.get("consignee", ""), "frm": x.get("frm", ""), "to": x.get("to", ""),
-                            "truck": x.get("truck", ""), "src": "Software"})
+                            "truck": x.get("truck", ""), "bhada": num(x.get("freight")) or "", "branch": x.get("branch") or "", "src": "Software"})
                 seen.add(_norm_no(x["lr_no"]))
         except Exception:
             pass
-    for i, m in enumerate(reg_manual()):
+    for i, m in enumerate(reg_all()):
+        if not can_see(m) or (is_super() and st.session_state.get("vb", "*") not in ("*", m.get("branch") or "")):
+            continue
         if _norm_no(m.get("lr_no")) in seen:
             continue
         out.append(dict(m, src="Form", idx=i)); seen.add(_norm_no(m.get("lr_no")))
@@ -2459,10 +2603,12 @@ def reg_xlsx(rows, period=""):
     thin = Side(style="thin", color="9E9E9E"); box = Border(left=thin, right=thin, top=thin, bottom=thin)
     F = lambda **k: Font(name="Arial", **k)
     wb = Workbook(); ws = wb.active; ws.title = "LR Register"
-    HEADS = ["SN", "Date", "LR Number", "Name of Consignor", "Name of Consignee", "From", "To", "Truck Number"]
-    KEYS_ = [None, "date", "lr_no", "consignor", "consignee", "frm", "to", "truck"]
-    COLS = "ABCDEFGH"; LC = COLS[len(HEADS) - 1]; CENTER = (1, 2, 3, 8)
-    for col, w in zip(COLS, (6, 12, 12, 32, 32, 16, 16, 15)):
+    HEADS = ["SN", "Date", "LR Number", "Name of Consignor", "Name of Consignee", "From", "To", "Truck Number", "Bhada / Kiraya (Rs)"]
+    KEYS_ = [None, "date", "lr_no", "consignor", "consignee", "frm", "to", "truck", "bhada", "branch"]
+    if show_branch_col():
+        HEADS.append("Branch")
+    COLS = "ABCDEFGHIJ"[:len(HEADS)]; LC = COLS[-1]; CENTER = (1, 2, 3, 8, 10)
+    for col, w in zip(COLS, (6, 12, 12, 32, 32, 16, 16, 15, 16, 16)):
         ws.column_dimensions[col].width = w
     def band(row, text, size, color, bold=True, fill=None, h=None):
         ws.merge_cells(f"A{row}:{LC}{row}"); c = ws[f"A{row}"]; c.value = text
@@ -2477,8 +2623,10 @@ def reg_xlsx(rows, period=""):
     info = [x for x in (f"GSTIN: {cfg('GSTIN')}" if cfg("GSTIN") else "", f"Mob: {cfg('MOBILES')}" if cfg("MOBILES") else "", cfg("EMAIL")) if x]
     band(3, "     |     ".join(info), 9.5, "333333", bold=False, h=16)
     band(4, "LR REGISTER" + (f"   ({period})" if period else ""), 13, "FFFFFF", fill=BLUE, h=24)
-    ws.row_dimensions[5].height = 6
     HDR, FIRST = 6, 7
+    ws.merge_cells("A5:H5"); ws["A5"] = "Kul Bhada / Kiraya (Rs)"; ws["I5"] = f"=SUBTOTAL(109,I{FIRST}:I{FIRST + len(rows) + 49})"
+    ws["A5"].alignment = Alignment(horizontal="right", vertical="center"); ws["I5"].alignment = Alignment(horizontal="right", vertical="center")
+    ws["A5"].font = ws["I5"].font = F(size=10.5, bold=True); ws["I5"].number_format = "#,##0.00"; ws.row_dimensions[5].height = 20
     for i, h in enumerate(HEADS):
         c = ws.cell(HDR, i + 1, h)
         c.font = F(size=10.5, bold=True, color="FFFFFF"); c.fill = PatternFill("solid", fgColor=ORANGE)
@@ -2496,16 +2644,17 @@ def reg_xlsx(rows, period=""):
             except ValueError:
                 ws.cell(r, 2, str(x.get("date") or ""))
             for col in range(3, len(HEADS) + 1):
-                ws.cell(r, col, str(x.get(KEYS_[col - 1]) or ""))
+                v_ = x.get(KEYS_[col - 1])
+                ws.cell(r, col, (num(v_) if v_ not in ("", None) else None) if col == 9 else br_name(v_) if col == 10 else str(v_ or ""))
         else:
             ws.cell(r, 1, f'=IF(C{r}="","",MAX($A${FIRST}:A{r - 1})+1)')
         for col in range(1, len(HEADS) + 1):
             c = ws.cell(r, col); c.border = box; c.font = F(size=10)
-            c.alignment = Alignment(horizontal="center" if col in CENTER else "left", vertical="center", indent=0 if col in CENTER else 1)
+            c.alignment = Alignment(horizontal="center" if col in CENTER else "right" if col == 9 else "left", vertical="center", indent=0 if col in CENTER + (9,) else 1)
             if n % 2:
                 c.fill = PatternFill("solid", fgColor=BAND)
             if col >= 3:
-                c.number_format = "@"
+                c.number_format = "#,##0.00" if col == 9 else "@"
         ws.cell(r, 2).number_format = "dd-mm-yyyy"
         ws.row_dimensions[r].height = 18
         if n < len(rows):
@@ -2531,23 +2680,23 @@ def _reg_add_cb():
         ss["rgmsg"] = ("error", "LR Number zaroori hai."); return
     if not (str(ss.get("rg_cnor", "")).strip() or str(ss.get("rg_cnee", "")).strip()):
         ss["rgmsg"] = ("error", "Consignor ya Consignee ka naam daalein."); return
-    if any(_norm_no(r["lr_no"]) == _norm_no(no) for r in reg_rows(True)):
+    if lr_exists(no) or any(_norm_no(r.get("lr_no")) == _norm_no(no) for r in reg_all()):
         ss["rgmsg"] = ("error", f"LR {no} pehle se register mein hai. Dobara nahi joda."); return
-    rows = reg_manual()
-    rows.append({"date": str(ss["rg_date"]), "lr_no": no, "consignor": str(ss.get("rg_cnor", "")).strip(),
+    rows = reg_all()
+    rows.append({"branch": (ss.get("vb") if ss.get("vb", "*") != "*" else "") if is_super() else my_branch(), "bhada": str(ss.get("rg_bhada", "")).strip(), "date": str(ss["rg_date"]), "lr_no": no, "consignor": str(ss.get("rg_cnor", "")).strip(),
                  "consignee": str(ss.get("rg_cnee", "")).strip(), "frm": str(ss.get("rg_frm", "")).strip(),
                  "to": str(ss.get("rg_place_to", "")).strip(), "truck": str(ss.get("rg_truck", "")).strip().upper()})
     try:
         reg_manual_save(rows)
         ss["rgmsg"] = ("success", f"LR {no} register mein jud gayi.")
-        for k in ("rg_lr", "rg_cnor", "rg_cnee", "rg_frm", "rg_place_to", "rg_truck"):
+        for k in ("rg_lr", "rg_cnor", "rg_cnee", "rg_frm", "rg_place_to", "rg_truck", "rg_bhada"):
             ss[k] = ""
     except Exception as e:
         ss["rgmsg"] = ("error", f"Save nahi hua: {e}")
 
 def _reg_del_cb(idx):
-    rows = reg_manual()
-    if 0 <= idx < len(rows):
+    rows = reg_all()
+    if is_super() and 0 <= idx < len(rows):
         gone = rows.pop(idx)
         reg_manual_save(rows)
         st.session_state["rgmsg"] = ("success", f"LR {gone.get('lr_no')} register se hata di.")
@@ -2566,6 +2715,7 @@ def register_page():
         a.text_input("From", key="rg_frm")
         b.text_input("To", key="rg_place_to")
         a.text_input("Truck Number", key="rg_truck")
+        b.text_input("Bhada / Kiraya Rs.", key="rg_bhada")
         st.form_submit_button("➕ Register mein jodein", type="primary", use_container_width=True, on_click=_reg_add_cb)
     if "rgmsg" in ss:
         kind, txt = ss.pop("rgmsg"); getattr(st, kind)(txt)
@@ -2591,7 +2741,8 @@ def register_page():
         import pandas as pd
         st.dataframe(pd.DataFrame([{"SN": i + 1, "Date": fmt_d(r["date"]), "LR Number": r["lr_no"], "Name of Consignor": r["consignor"],
                                     "Name of Consignee": r["consignee"], "From": r.get("frm", ""), "To": r.get("to", ""),
-                                    "Truck Number": r["truck"], "Kahan se": r["src"]}
+                                    "Truck Number": r["truck"], "Bhada (Kiraya)": inr(num(r.get("bhada"))) if r.get("bhada") not in ("", None) else "",
+                                    **({"Branch": br_name(r.get("branch"))} if show_branch_col() else {}), "Kahan se": r["src"]}
                                    for i, r in enumerate(rows)]), hide_index=True, use_container_width=True)
     period = f"{d_from.strftime('%d-%m-%Y')} to {d_to.strftime('%d-%m-%Y')}" if rows else ""
     st.download_button("📥 Excel Register download karein", reg_xlsx(rows, period),
@@ -2599,7 +2750,7 @@ def register_page():
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        type="primary", use_container_width=True)
     manual = [r for r in rows if r["src"] == "Form"]
-    if manual:
+    if manual and is_super():
         with st.expander("🗑️ Form se jodi galat entry hatayein"):
             pick = st.selectbox("Kaunsi entry?", manual, format_func=lambda r: f"{r['lr_no']} | {fmt_d(r['date'])} | {r['consignor']} → {r['consignee']}", key="rg_del")
             st.button("Hatayein", on_click=_reg_del_cb, args=(pick["idx"],))
@@ -2635,7 +2786,7 @@ def saved_bills_page():
     for r in shown:
         b = r["bill"]; rate, igst, taxable, tax, grand = tax_calc(b)
         tot_t += taxable; tot_g += grand
-        table.append({"Invoice No": b.get("inv_no"), "Date": fmt_d(b.get("inv_date")), "LR No": ", ".join(b.get("lrs") or [r["lr_no"]]),
+        table.append({**({"Branch": br_name(r.get("branch"))} if show_branch_col() else {}), "Invoice No": b.get("inv_no"), "Date": fmt_d(b.get("inv_date")), "LR No": ", ".join(b.get("lrs") or [r["lr_no"]]),
                       "Party (Bill to)": b.get("buyer"), "GSTIN": b.get("buyer_gstin", ""),
                       "GST": TAX_OPTS.get(tax_mode(b.get("tax")), ""), "Amount": inr(taxable),
                       "Tax (RCM)": inr(tax) if tax else "", "Bill Total": inr(grand)})
@@ -2651,6 +2802,7 @@ def saved_bills_page():
         pdf = make_bill_pdf(r, b)
     except Exception as e:
         st.error(f"Bill PDF nahi bani: {e}"); return
+    delete_box("bill", r["lr_no"], f"Bill {b.get('inv_no')}", "LR rahegi, sirf bill hatega.")
     c1, c2 = st.columns(2)
     c1.button("✏️ Bill kholein / badlein", type="primary", use_container_width=True, on_click=open_bill_cb, args=(r["lr_no"],))
     c2.download_button("📄 Bill PDF download", pdf, file_name=bill_pdf_name(r, b), mime="application/pdf", use_container_width=True)
@@ -2746,9 +2898,10 @@ def report_xlsx(rows, d_from, d_to):
 
     # ---- LR Details (pehle bana lete hain, baaki sheet isse formulas lete hain) ----
     det = wb.active; det.title = "LR Details"
-    wd = header(det, "LR DETAILS", 15, (6, 11, 11, 26, 26, 13, 13, 13, 11, 10, 13, 13, 13, 13, 13))
+    br = show_branch_col(); NC = 16 if br else 15
+    wd = header(det, "LR DETAILS", NC, (6, 11, 11, 26, 26, 13, 13, 13, 11, 10, 15, 15, 13, 13, 13, 16)[:NC])
     head_row(det, ["SN", "Date", "LR Number", "Consignor", "Consignee", "From", "To", "Truck No.", "Weight", "Freight Type",
-                   "Freight (Rs)", "Hamali / Other (Rs)", "LR Total (Rs)", "Advance (Rs)", "Balance (Rs)"])
+                   "Bhada / Kiraya (Rs)", "Hamali / Other (Rs)", "LR Total (Rs)", "Advance (Rs)", "Balance (Rs)"] + (["Branch"] if br else []))
     FIRST = 7
     for n, r in enumerate(rows):
         i = FIRST + n
@@ -2757,7 +2910,9 @@ def report_xlsx(rows, d_from, d_to):
         for col, v in enumerate(vals, 1):
             det.cell(i, col, v)
         det.cell(i, 15, f"=M{i}-N{i}")
-        style_row(det, i, n, 15, center=(1, 2, 3, 8, 10), fmt={k_: MONEY for k_ in range(11, 16)})
+        if br:
+            det.cell(i, 16, br_name(r.get("branch")))
+        style_row(det, i, n, NC, center=(1, 2, 3, 8, 10, 16), fmt={k_: MONEY for k_ in range(11, 16)})
         det.cell(i, 2).number_format = "dd-mm-yyyy"
         _xl_wrap_row(det, i, [(4, 26), (5, 26), (6, 13), (7, 13), (8, 13), (9, 11)])
     last = FIRST + max(len(rows), 1) - 1
@@ -2765,8 +2920,8 @@ def report_xlsx(rows, d_from, d_to):
     det.cell(tr, 1, "Total"); det.merge_cells(f"A{tr}:J{tr}")
     for col, L in ((11, "K"), (12, "L"), (13, "M"), (14, "N"), (15, "O")):
         det.cell(tr, col, f"=SUM({L}{FIRST}:{L}{last})")
-    style_row(det, tr, 0, 15, center=(1,), fmt={k_: MONEY for k_ in range(11, 16)}, total=True)
-    det.freeze_panes = f"A{FIRST}"; det.auto_filter.ref = f"A6:O{last}"; det.print_title_rows = "6:6"
+    style_row(det, tr, 0, NC, center=(1,), fmt={k_: MONEY for k_ in range(11, 16)}, total=True)
+    det.freeze_panes = f"A{FIRST}"; det.auto_filter.ref = f"A6:{'P' if br else 'O'}{last}"; det.print_title_rows = "6:6"
     det.page_setup.orientation = "landscape"
     RNG = lambda col: f"'LR Details'!${col}${FIRST}:${col}${last}"
 
@@ -2813,6 +2968,24 @@ def report_xlsx(rows, d_from, d_to):
         mw.cell(t, col, f"=SUM({L}{FIRST}:{L}{ml})")
     style_row(mw, t, 0, 6, center=(1, 3), fmt={3: CNT, 4: MONEY, 5: MONEY, 6: MONEY}, total=True)
     mw.freeze_panes = f"A{FIRST}"; mw.page_setup.orientation = "portrait"
+    # ---- Branch-wise (sirf Super Admin, sabhi branches) ----
+    if br:
+        bw = wb.create_sheet("Branch-wise", 2)
+        header(bw, "BRANCH-WISE LR REPORT", 7, (6, 24, 11, 17, 17, 17, 17))
+        head_row(bw, ["SN", "Branch", "No. of LR", "Bhada / Kiraya (Rs)", "LR Total (Rs)", "Advance (Rs)", "Balance (Rs)"])
+        names = [br_name(k) for k in list(branches()) + ([""] if any(not r.get("branch") for r in rows) else [])]
+        for n, nm in enumerate(names):
+            i = FIRST + n
+            bw.cell(i, 1, n + 1); bw.cell(i, 2, nm); bw.cell(i, 3, f"=COUNTIFS({RNG('P')},B{i})")
+            for col, L in ((4, "K"), (5, "M"), (6, "N")):
+                bw.cell(i, col, f"=SUMIFS({RNG(L)},{RNG('P')},B{i})")
+            bw.cell(i, 7, f"=E{i}-F{i}")
+            style_row(bw, i, n, 7, center=(1, 3), fmt={3: CNT, 4: MONEY, 5: MONEY, 6: MONEY, 7: MONEY})
+        z = FIRST + len(names) - 1; t = z + 1
+        bw.cell(t, 1, "Total"); bw.merge_cells(f"A{t}:B{t}")
+        for col, L in ((3, "C"), (4, "D"), (5, "E"), (6, "F"), (7, "G")):
+            bw.cell(t, col, f"=SUM({L}{FIRST}:{L}{z})")
+        style_row(bw, t, 0, 7, center=(1, 3), fmt={3: CNT, 4: MONEY, 5: MONEY, 6: MONEY, 7: MONEY}, total=True)
     wb.active = 0
     buf = io.BytesIO(); wb.save(buf)
     return buf.getvalue()
@@ -2872,8 +3045,16 @@ def reports_page():
     with t3:
         st.dataframe(pd.DataFrame([{"Date": _lr_date(r).strftime("%d-%m-%Y"), "LR No": r["lr_no"], "Consignor": r.get("consignor", ""),
                                     "Consignee": r.get("consignee", ""), "From": r.get("frm", ""), "To": r.get("to", ""),
-                                    "Truck": r.get("truck", ""), "Freight": inr(num(r.get("freight"))), "LR Total": inr(lr_total(r))} for r in rows]),
+                                    "Truck": r.get("truck", ""), "Bhada (Kiraya)": inr(num(r.get("freight"))), "LR Total": inr(lr_total(r)),
+                                    **({"Branch": br_name(r.get("branch"))} if show_branch_col() else {})} for r in rows]),
                      hide_index=True, use_container_width=True)
+    if show_branch_col() and rows:
+        st.markdown("**🏬 Branch-wise**")
+        bb = {}
+        for r in rows:
+            g = bb.setdefault(br_name(r.get("branch")), [0, 0.0, 0.0, 0.0]); g[0] += 1; g[1] += num(r.get("freight")); g[2] += lr_total(r); g[3] += num(r.get("advance"))
+        st.dataframe(pd.DataFrame([{"Branch": k, "No. of LR": v[0], "Bhada (Kiraya)": inr(v[1]), "LR Total": inr(v[2]), "Advance": inr(v[3]), "Balance": inr(v[2] - v[3])}
+                                   for k, v in sorted(bb.items())]), hide_index=True, use_container_width=True)
     st.download_button("📥 Excel Report download karein (Day-wise + Month-wise + LR Details)", report_xlsx(rows, d_from, d_to),
                        file_name=f"LR_Report_{d_from.strftime('%d-%m-%Y')}_to_{d_to.strftime('%d-%m-%Y')}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
@@ -2968,14 +3149,14 @@ def truck_pdf(rows, truck, period):
         c.drawString(24, 16, "Printed: " + dt.datetime.now().strftime("%d-%m-%Y %H:%M")); c.drawRightString(24 + W, 16, f"Page {doc.page}")
         c.restoreState()
     doc = SimpleDocTemplate(buf, pagesize=(842, 595), leftMargin=18, rightMargin=18, topMargin=90, bottomMargin=30, title=f"Truck {truck}")
-    heads = ["SN", "LR No.", "LR Date", "Consignor", "Consignee", "From", "To", "Pkgs", "Goods", "Weight", "Freight", "Amount Rs."]
-    wid = [22, 46, 50, 112, 112, 62, 66, 32, 146, 52, 40, 54]
+    heads = ["SN", "LR No.", "LR Date", "Consignor", "Consignee", "From", "To", "Pkgs", "Goods", "Weight", "Type", "Bhada Rs.", "Total Rs."]
+    wid = [22, 46, 50, 103, 103, 58, 64, 30, 124, 50, 38, 52, 54]
     data = [[P(h, 8, True, 1, colors.white) for h in heads]]
     for i, r in enumerate(rows):
         data.append([P(i + 1, al=1), P(r["lr_no"], b=True, al=1), P(_lr_date(r).strftime("%d-%m-%Y") if _lr_date(r) else r.get("date"), 7.5, al=1),
                      P(r.get("consignor")), P(r.get("consignee")), P(r.get("frm")), P(r.get("to"), b=True), P(f"{pkg_count(r):g}", al=2),
-                     P(goods_txt(r)), P(wtxt(r), al=2), P(r.get("ftype"), al=1), P(inr(lr_total(r)), al=2)])
-    data.append([P("TOTAL", 8.5, True), "", "", P(f"{t['lr']} LR", 8.5, True), "", "", "", P(f"{t['pkg']:g}", 8.5, True, 2), "", P(_wt_disp(t["kg"]), 7.5, True, 2), "", P(inr(t["total"]), 8.5, True, 2)])
+                     P(goods_txt(r)), P(wtxt(r), al=2), P(r.get("ftype"), al=1), P(inr(num(r.get("freight"))), al=2), P(inr(lr_total(r)), al=2)])
+    data.append([P("TOTAL", 8.5, True), "", "", P(f"{t['lr']} LR", 8.5, True), "", "", "", P(f"{t['pkg']:g}", 8.5, True, 2), "", P(_wt_disp(t["kg"]), 7.5, True, 2), "", P(inr(sum(num(r.get("freight")) for r in rows)), 8, True, 2), P(inr(t["total"]), 8, True, 2)])
     tb = Table(data, colWidths=wid, repeatRows=1)
     tb.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#8A94A6")), ("BACKGROUND", (0, 0), (-1, 0), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F5F7FB")]), ("BACKGROUND", (0, -1), (-1, -1), TOT), ("SPAN", (0, -1), (2, -1)),
@@ -3004,13 +3185,13 @@ def truck_xlsx(rows, truck, period):
     thin = Side(style="thin", color="9E9E9E"); box = Border(left=thin, right=thin, top=thin, bottom=thin)
     F = lambda **k: Font(name="Arial", **k); fill = lambda x: PatternFill("solid", fgColor=x)
     wb = Workbook(); ws = wb.active; ws.title = "Truck Report"
-    heads = ["SN", "LR No.", "LR Date", "Consignor", "Consignee", "From", "To", "Pkgs", "Goods", "Weight (KG)", "Freight Type", "Amount (Rs)", "Advance (Rs)", "Balance (Rs)"]
-    wid = [6, 11, 12, 28, 28, 15, 15, 8, 36, 12, 10, 13, 13, 13]
+    heads = ["SN", "LR No.", "LR Date", "Consignor", "Consignee", "From", "To", "Pkgs", "Goods", "Weight (KG)", "Freight Type", "Bhada / Kiraya (Rs)", "LR Total (Rs)", "Advance (Rs)", "Balance (Rs)"]
+    wid = [6, 11, 12, 28, 28, 15, 15, 8, 36, 12, 10, 13, 13, 13, 13]
     for i, w in enumerate(wid):
         ws.column_dimensions[chr(65 + i)].width = w
     for r, (txt, sz, col, bg, h) in enumerate(((cfg("COMPANY_NAME").upper(), 17, "102C5C", None, 28), (re.sub(r"\s+", " ", cfg("COMPANY_ADDRESS")), 10, "333333", None, 16),
             (f"TRUCK LOADING REPORT     Truck No.: {truck}     ({period})", 12.5, "FFFFFF", "102C5C", 24)), 1):
-        ws.merge_cells(f"A{r}:N{r}"); c = ws.cell(r, 1, txt); c.font = F(size=sz, bold=r != 2, color=col)
+        ws.merge_cells(f"A{r}:O{r}"); c = ws.cell(r, 1, txt); c.font = F(size=sz, bold=r != 2, color=col)
         c.alignment = Alignment(horizontal="center", vertical="center"); ws.row_dimensions[r].height = h
         if bg:
             c.fill = fill(bg)
@@ -3023,25 +3204,25 @@ def truck_xlsx(rows, truck, period):
     for n, r in enumerate(rows):
         i = a + n
         for col, v in enumerate([n + 1, str(r["lr_no"]), _lr_date(r) or str(r.get("date") or ""), r.get("consignor", ""), r.get("consignee", ""), r.get("frm", ""), r.get("to", ""),
-                                 pkg_count(r), goods_txt(r), wt_kg(r), r.get("ftype", ""), lr_total(r), num(r.get("advance")), f"=L{i}-M{i}"], 1):
+                                 pkg_count(r), goods_txt(r), wt_kg(r), r.get("ftype", ""), num(r.get("freight")), lr_total(r), num(r.get("advance")), f"=M{i}-N{i}"], 1):
             c = ws.cell(i, col, v); c.border = box; c.font = F(size=10)
-            c.alignment = Alignment(horizontal="center" if col in (1, 2, 3, 11) else "right" if col in (8, 10, 12, 13, 14) else "left", vertical="center")
+            c.alignment = Alignment(horizontal="center" if col in (1, 2, 3, 11) else "right" if col in (8, 10, 12, 13, 14, 15) else "left", vertical="center")
             if col in (4, 5, 6, 7, 9) and isinstance(v, str) and v.startswith("="):
                 c.data_type = "s"
-            if col in (12, 13, 14):
+            if col in (12, 13, 14, 15):
                 c.number_format = "#,##0.00"
         ws.cell(i, 3).number_format = "dd-mm-yyyy"
         _xl_wrap_row(ws, i, [(4, 28), (5, 28), (6, 15), (7, 15), (9, 36)])
     z = a + len(rows) - 1; t = z + 1
     ws.cell(t, 1, "TOTAL"); ws.merge_cells(f"A{t}:G{t}")
-    for L_ in "HJLMN":
+    for L_ in "HJLMNO":
         ws[f"{L_}{t}"] = f"=SUM({L_}{a}:{L_}{z})"
-    for col in range(1, 15):
+    for col in range(1, 16):
         c = ws.cell(t, col); c.font = F(size=10.5, bold=True); c.fill = fill("FFF3D6"); c.border = box
         if col >= 12:
             c.number_format = "#,##0.00"
     ws.cell(t, 1).alignment = Alignment(horizontal="center")
-    ws.freeze_panes = f"A{a}"; ws.auto_filter.ref = f"A{H}:N{z}"; ws.print_title_rows = f"{H}:{H}"
+    ws.freeze_panes = f"A{a}"; ws.auto_filter.ref = f"A{H}:O{z}"; ws.print_title_rows = f"{H}:{H}"
     ws.page_setup.orientation = "landscape"; ws.page_setup.paperSize = ws.PAPERSIZE_A4; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.sheet_view.showGridLines = False
     buf = io.BytesIO(); wb.save(buf)
@@ -3058,7 +3239,7 @@ def _truck_load_cb():
         for no in pick:
             r = lr_get(no)
             if r:
-                r = dict(r); r["truck"] = t; r["load_date"] = str(ss["tl_date"]); lr_save(r); done.append(no)
+                r["truck"] = t; r["load_date"] = str(ss["tl_date"]); lr_save(r); done.append(no)
         ss["trmsg"] = ("success", f"{len(done)} LR truck {t} mein load ho gayi: {', '.join(done)}")
         ss["tl_lrs"] = []; ss["tr_pick"] = _tkey(t); ss["tr_day"] = ss["tl_date"]; ss["tr_mode"] = "Ek din"; ss["tr_for"] = _tkey(t)
     except Exception as e:
@@ -3132,7 +3313,8 @@ def truck_page():
         st.caption("Weight ke jod mein ye LR nahi hain (weight khaali ya Fixed): " + ", ".join(fx))
     st.dataframe(pd.DataFrame([{"SN": i + 1, "LR No": r["lr_no"], "Loading": load_day(r).strftime("%d-%m-%Y") if load_day(r) else "", "Consignor": r["consignor"],
                                 "Consignee": r["consignee"], "To": r["to"], "Pkgs": f"{pkg_count(r):g}", "Maal": goods_txt(r), "Weight": wtxt(r),
-                                "Freight": r.get("ftype", ""), "Amount": inr(lr_total(r))} for i, r in enumerate(rows)]), hide_index=True, use_container_width=True)
+                                "Type": r.get("ftype", ""), "Bhada (Kiraya)": inr(num(r.get("freight"))), "Total": inr(lr_total(r)),
+                                **({"Branch": br_name(r.get("branch"))} if show_branch_col() else {})} for i, r in enumerate(rows)]), hide_index=True, use_container_width=True)
     st.markdown("**Kahan kitna maal utarna hai**")
     st.dataframe(pd.DataFrame([{"To": x, "LR": g[0], "Packages": f"{g[1]:g}", "Weight": _wt_disp(g[2]), "To Pay vasooli": inr(g[3])} for x, g in t["dest"].items()]),
                  hide_index=True, use_container_width=True)
@@ -3144,6 +3326,211 @@ def truck_page():
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
     with b3:
         print_button(pdf, "🖨️ Report Print", "ptr")
+
+# ---------- LR / bill mitana aur branch badalna (sirf Super Admin) ----------
+def _linked(d):
+    """Is LR ke bill se judi saari LR (khud samet)."""
+    root = (d.get("billed_in") or {}).get("lr") or d["lr_no"]
+    r = lr_get(root) or d
+    return list(dict.fromkeys([root] + [x for x in ((r.get("bill") or {}).get("lrs") or [])] + [d["lr_no"]]))
+
+def move_branch(no, bid):
+    """LR doosri branch ko do. Ek bill mein kai LR hon to wo sab saath jaati hain."""
+    out = []
+    for n in _linked(lr_get(no)):
+        r = lr_get(n)
+        if r and (r.get("branch") or "") != bid:
+            lr_save(dict(r, branch=bid)); out.append(n)
+    return out
+
+def bill_delete(no):
+    if not is_super():
+        raise PermissionError("Delete sirf Super Admin kar sakta hai.")
+    d = lr_get(no); b = (d or {}).get("bill")
+    if not b:
+        return
+    for n in (b.get("lrs") or [])[1:]:
+        r = lr_get(n)
+        if r and _norm_no((r.get("billed_in") or {}).get("lr")) == _norm_no(no):
+            lr_save(dict(r, billed_in=None))
+    lr_save(dict(d, bill=None))
+
+def lr_delete(no):
+    if not is_super():
+        raise PermissionError("Delete sirf Super Admin kar sakta hai.")
+    d = lr_get(no)
+    if not d:
+        raise RuntimeError(f"LR {no} nahi mili.")
+    bi = d.get("billed_in") or {}
+    if bi.get("lr") and lr_get(bi["lr"]):
+        raise RuntimeError(f"LR {no} bill {bi.get('inv_no')} mein judi hai. Pehle us bill se is LR ko hatayein ya bill delete karein.")
+    bill_delete(no)
+    sb = _sb()
+    if sb:
+        import requests
+        r = requests.delete(sb[0] + f"/rest/v1/{SB_TABLE}", headers=sb[1], params={"lr_no": "eq." + d["lr_no"]}, timeout=20)
+        _chk(r)
+        s = _store()
+        with s["lock"]:
+            s["rows"].pop(d["lr_no"], None); s["list"] = [x for x in s["list"] if x["lr_no"] != d["lr_no"]]
+    else:
+        with db() as c:
+            c.execute("delete from lr where lr_no=?", (d["lr_no"],))
+    lr_numbers.clear(); truck_names.clear()
+
+def _del_cb(kind, no, label):
+    ss = st.session_state
+    try:
+        (lr_delete if kind == "lr" else bill_delete)(no)
+        ss["delmsg"] = ("success", f"{label} delete ho gaya.")
+        if kind == "lr" and _norm_no(ss.get("edit_lr")) == _norm_no(no):
+            reset_form()
+        ss["b_for"] = None
+    except Exception as e:
+        ss["delmsg"] = ("error", f"Delete nahi hua: {e}")
+    ss["del_ok_" + kind] = False
+
+def delete_box(kind, no, label, note=""):
+    if not is_super():
+        return
+    ss = st.session_state
+    if ss.get("del_for_" + kind) != no:         # doosri LR chuni to purani tick na rahe
+        ss["del_for_" + kind] = no; ss["del_ok_" + kind] = False
+    with st.expander(f"🗑️ {label} delete karein"):
+        st.caption("Delete hone ke baad wapas nahi aayega. " + note)
+        st.checkbox(f"Haan, {label} hamesha ke liye delete karna hai", key="del_ok_" + kind)
+        st.button("🗑️ Delete karein", key="del_btn_" + kind, disabled=not ss.get("del_ok_" + kind), on_click=_del_cb, args=(kind, no, label))
+
+def del_msg():
+    if "delmsg" in st.session_state:
+        k, t = st.session_state.pop("delmsg"); getattr(st, k)(t)
+
+def _vb_cb():
+    st.session_state["vb"] = st.session_state["vb_w"]
+
+def branch_filter():
+    """Super Admin: page par kis branch ka data dekhna hai."""
+    ss = st.session_state
+    if not (is_super() and branches()):
+        return
+    opts = ["*"] + list(branches()) + [""]
+    if ss.get("vb", "*") not in opts:
+        ss["vb"] = "*"
+    ss["vb_w"] = ss.get("vb", "*")
+    st.selectbox("🏬 Kis branch ka data?", opts, key="vb_w", on_change=_vb_cb, format_func=lambda x: "Sabhi branches" if x == "*" else br_name(x))
+
+def show_branch_col():
+    return is_super() and bool(branches()) and st.session_state.get("vb", "*") == "*"
+
+def _br_clean(n):
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s.()&\-\u0A80-\u0AFF\u0900-\u097F]", "", str(n or ""))).strip()
+
+def _br_save_cb(bid=None):
+    """Nayi branch (bid=None) ya purani mein badlaav."""
+    ss = st.session_state; p = f"br_{bid or 'new'}_"
+    if not is_super():
+        return
+    b = {k: dict(v) for k, v in branches().items()}
+    nm, pw = _br_clean(ss.get(p + "name")), str(ss.get(p + "pw") or "")
+    start, pre = str(ss.get(p + "start") or "").strip(), str(ss.get(p + "prefix") or "").strip()
+    err = ""
+    if not nm:
+        err = "Branch ka naam zaroori hai."
+    elif any(k != bid and v["name"].lower() == nm.lower() for k, v in b.items()):
+        err = f"'{nm}' naam ki branch pehle se hai."
+    elif (not bid or pw) and len(pw) < 4:
+        err = "Password kam se kam 4 akshar ka rakhein."
+    elif start and not start.isdigit():
+        err = "Pehla LR number sirf ank mein likhein, jaise 5001."
+    elif pre and not start:
+        start = "1"
+    if not err and start and any(k != bid and v.get("start") == start and v.get("prefix", "") == pre for k, v in b.items()):
+        err = "Yahi LR series doosri branch ki hai. Alag number ya prefix rakhein."
+    if err:
+        ss["brmsg"] = ("error", err); return
+    if not bid:
+        bid_ = "B" + str(max([int(k[1:]) for k in b if k[1:].isdigit()] + [0]) + 1); b[bid_] = {}
+    else:
+        bid_ = bid
+    b[bid_].update(name=nm, start=start, prefix=pre)
+    if pw:
+        b[bid_]["pw"] = _pw_hash(pw)
+    if bid:
+        b[bid_]["off"] = not ss.get(p + "on", True)
+    try:
+        branches_save(b)
+        ss["brmsg"] = ("success", f"Branch '{nm}' save ho gayi." + ("" if bid else " Ab login par ye naam list mein aayega."))
+        if not bid:
+            for k in ("name", "start", "prefix"):
+                ss[p + k] = ""
+        ss[p + "pw"] = ""
+    except Exception as e:
+        ss["brmsg"] = ("error", f"Save nahi hua: {e}")
+
+def _br_del_cb(bid):
+    ss = st.session_state
+    if not is_super():
+        return
+    try:
+        if any(x.get("branch") == bid for x in lr_raw()) or any(m.get("branch") == bid for m in reg_all()):
+            ss["brmsg"] = ("error", "Is branch ki LR maujood hain, isliye delete nahi ho sakti. 'Login chalu' hatakar band kar dein."); return
+        b = dict(branches()); nm = b.pop(bid)["name"]; branches_save(b); ss["brmsg"] = ("success", f"Branch '{nm}' hata di.")
+    except Exception as e:
+        ss["brmsg"] = ("error", f"Nahi hati: {e}")
+
+def _br_assign_cb():
+    ss = st.session_state
+    if not is_super():
+        return
+    n = 0
+    try:
+        nos = [x["lr_no"] for x in lr_raw() if not x.get("branch")] if ss.get("as_all") else ss.get("as_lrs") or []
+        for no in nos:
+            n += len(move_branch(no, ss["as_br"]))
+        ss["brmsg"] = ("success", f"{n} LR '{br_name(ss['as_br'])}' branch mein daal di."); ss["as_lrs"] = []; ss["as_all"] = False
+    except Exception as e:
+        ss["brmsg"] = ("error", f"{n} LR ke baad ruk gaya: {e}")
+
+def branches_page():
+    ss = st.session_state
+    st.subheader("🏬 Branches")
+    st.caption("Har branch ka apna password hota hai. Branch Admin sirf apni branch ki LR, bill aur report dekhta/badalta hai. Super Admin sab dekh, badal aur delete kar sakta hai.")
+    if "brmsg" in ss:
+        k, t = ss.pop("brmsg"); getattr(st, k)(t)
+    b, raw = branches(), lr_raw()
+    if b:
+        st.dataframe(pd.DataFrame([{"Branch": v["name"], "LR": sum(x.get("branch") == k for x in raw),
+                                    "LR series": (v.get("prefix", "") + v["start"] + " se") if v.get("start") else "Common series",
+                                    "Login": "Band" if v.get("off") else "Chalu"} for k, v in b.items()]), hide_index=True, use_container_width=True)
+    hp = "Khaali chhodein to sabhi branches ek hi series se chalengi (3601, 3602...). Alag LR book ho to uska pehla number likhein, jaise 5001."
+    with st.expander("➕ Nayi branch jodein", expanded=not b):
+        a, c = st.columns(2)
+        a.text_input("Branch ka naam", key="br_new_name", placeholder="jaise Sarkhej"); c.text_input("Branch ka password", key="br_new_pw", type="password")
+        a.text_input("Pehla LR number (na ho to khaali)", key="br_new_start", help=hp); c.text_input("LR prefix (na ho to khaali)", key="br_new_prefix")
+        st.button("➕ Branch jodein", type="primary", use_container_width=True, on_click=_br_save_cb)
+    for k, v in b.items():
+        with st.expander(f"✏️ {v['name']}" + ("  (band)" if v.get("off") else "")):
+            p = f"br_{k}_"
+            for f, dv in (("name", v["name"]), ("start", v.get("start", "")), ("prefix", v.get("prefix", "")), ("on", not v.get("off")), ("pw", "")):
+                ss.setdefault(p + f, dv)
+            a, c = st.columns(2)
+            a.text_input("Branch ka naam", key=p + "name"); c.text_input("Naya password (na badalna ho to khaali)", key=p + "pw", type="password")
+            a.text_input("Pehla LR number (na ho to khaali)", key=p + "start", help=hp); c.text_input("LR prefix (na ho to khaali)", key=p + "prefix")
+            st.checkbox("Login chalu", key=p + "on")
+            a, c = st.columns(2)
+            a.button("💾 Save", key=p + "save", type="primary", use_container_width=True, on_click=_br_save_cb, args=(k,))
+            c.button("🗑️ Branch hatayein", key=p + "del", use_container_width=True, on_click=_br_del_cb, args=(k,), help="Sirf tab jab is branch ki koi LR na ho")
+    old = [x for x in raw if not x.get("branch")]
+    if b and old:
+        with st.expander(f"📦 Purani LR ko branch dein ({len(old)} LR bina branch ki hain)"):
+            st.caption("Ye LR abhi sirf Super Admin ko dikhti hain. Ek bill ki LR saath-saath jaati hain.")
+            st.selectbox("Kis branch mein daalein?", list(b), key="as_br", format_func=br_name)
+            st.checkbox(f"Sabhi {len(old)} LR", key="as_all")
+            if not ss.get("as_all"):
+                by = {x["lr_no"]: x for x in old}
+                ss["as_lrs"] = [n for n in ss.get("as_lrs", []) if n in by]
+                st.multiselect("LR chunein", list(by), key="as_lrs", format_func=lambda n: f"{n} | {fmt_d(by[n]['date'])} | {by[n]['frm']} → {by[n]['to']} | {by[n]['consignee']}")
+            st.button("📦 Branch mein daalein", type="primary", use_container_width=True, on_click=_br_assign_cb)
 
 # ---------- Password (login ID nahi, sirf password) ----------
 import secrets as _secrets
@@ -3192,18 +3579,25 @@ def pw_check(pw, stored):
     return bool(pw) and ((stored and _pw_ok(pw, stored)) or (master and hmac.compare_digest(pw, master)))
 
 def login_gate():
+    import time
     ss = st.session_state
-    if ss.get("auth"):
-        return
     try:
+        br = branches()
+        if ss.get("auth") and ss.get("role") == "super":
+            return
+        if ss.get("auth") and ss.get("role") == "admin":
+            b = br.get(ss.get("branch")) or {}
+            if b and not b.get("off") and b.get("pw") == ss.get("pwv"):
+                return
+            ss.clear()          # branch band hui ya uska password badla: dobara login
         stored = pw_get()
     except Exception as e:
         st.error(f"Password check nahi ho paya: {e}")
         st.stop()
     st.title("🚚 " + (cfg("COMPANY_NAME") or "LR"))
     if not stored:
-        st.subheader("🔐 Naya password banayein")
-        st.caption("Pehli baar: app ke liye password rakhein. Aage se app kholne par sirf yahi password daalna hoga.")
+        st.subheader("🔐 Super Admin ka password banayein")
+        st.caption("Pehli baar: malik (Super Admin) ka password rakhein. Branch ke password baad mein 'Branches' page se banenge.")
         with st.form("pw_new"):
             p1 = st.text_input("Naya password", type="password")
             p2 = st.text_input("Password dobara", type="password")
@@ -3214,17 +3608,22 @@ def login_gate():
                     st.error("Dono password ek jaise nahi hain.")
                 else:
                     try:
-                        pw_set(p1); ss["auth"] = True; st.rerun()
+                        pw_set(p1); ss["auth"] = True; ss["role"] = "super"; st.rerun()
                     except Exception as e:
                         st.error(f"Password save nahi hua: {e}")
     else:
         st.subheader("🔐 Password daalein")
+        act = {k: v for k, v in br.items() if not v.get("off") and v.get("pw")}
         with st.form("pw_login"):
+            who = st.selectbox("Kaun login kar raha hai?", list(act) + ["super"], format_func=lambda k: "👑 Super Admin (sabhi branches)" if k == "super" else "🏬 " + act[k]["name"]) if act else "super"
             p = st.text_input("Password", type="password")
             if st.form_submit_button("🔓 Kholein", type="primary", use_container_width=True):
-                if pw_check(p, stored):
-                    ss["auth"] = True; st.rerun()
+                if who == "super" and pw_check(p, stored):
+                    ss["auth"] = True; ss["role"] = "super"; st.rerun()
+                elif who != "super" and p and _pw_ok(p, act[who]["pw"]):
+                    ss["auth"] = True; ss["role"] = "admin"; ss["branch"] = who; ss["pwv"] = act[who]["pw"]; st.rerun()
                 else:
+                    time.sleep(1)
                     st.error("Password galat hai.")
     st.stop()
 
@@ -3268,9 +3667,17 @@ login_gate()
 # ---------- UI ----------
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 Bolkar LR Bharein")
-st.caption(cfg("COMPANY_NAME"))
-MENU = ["Naya LR", "Saved LR", "🚛 Truck Report", "🧾 Bill", "🗂️ Saved Bills", "🏢 Parties", "📒 LR Register", "📊 Reports", "Company Details", "🔐 Password"]
+st.caption(cfg("COMPANY_NAME") + ("  |  👑 Super Admin" if is_super() else f"  |  🏬 {br_name(my_branch())} branch"))
+MENU = ["Naya LR", "Saved LR", "🚛 Truck Report", "🧾 Bill", "🗂️ Saved Bills", "🏢 Parties", "📒 LR Register", "📊 Reports"] + (["🏬 Branches", "Company Details"] if is_super() else []) + ["🔐 Password"]
+if st.session_state.get("page") not in MENU:
+    st.session_state["page"] = MENU[0]
 page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
+if page in ("Saved LR", "🚛 Truck Report", "🧾 Bill", "🗂️ Saved Bills", "📒 LR Register", "📊 Reports"):
+    branch_filter()
+del_msg()
+
+if page == "🏬 Branches":
+    branches_page()
 
 if page == "🔐 Password":
     st.subheader("Password badlein")
@@ -3280,21 +3687,29 @@ if page == "🔐 Password":
         n2 = st.text_input("Naya password dobara", type="password")
         if st.form_submit_button("💾 Password badlein", type="primary", use_container_width=True):
             try:
-                if not pw_check(old, pw_get()):
+                mine = branches().get(my_branch(), {})
+                if not (pw_check(old, pw_get()) if is_super() else _pw_ok(old, mine.get("pw", ""))):
                     st.error("Purana password galat hai.")
                 elif len(n1) < 4:
                     st.error("Naya password kam se kam 4 akshar ka rakhein.")
                 elif n1 != n2:
                     st.error("Naye dono password ek jaise nahi hain.")
                 else:
-                    pw_set(n1)
+                    if is_super():
+                        pw_set(n1)
+                    else:
+                        b_ = {k: dict(v) for k, v in branches().items()}; b_[my_branch()]["pw"] = _pw_hash(n1); branches_save(b_)
+                        st.session_state["pwv"] = b_[my_branch()]["pw"]
                     st.success("Password badal gaya. Agli baar naya password daalein.")
             except Exception as e:
                 st.error(f"Password nahi badla: {e}")
-    st.caption("Password bhool jaayein to Streamlit Secrets mein MASTER_PASSWORD = \"koi password\" daalkar usse khol sakte hain, phir yahan naya password rakh dein.")
+    if not is_super():
+        st.caption("Password bhool jaayein to Super Admin 'Branches' page se naya password de sakta hai.")
+    else:
+        st.caption("Password bhool jaayein to Streamlit Secrets mein MASTER_PASSWORD = \"koi password\" daalkar usse khol sakte hain, phir yahan naya password rakh dein.")
     st.divider()
     if st.button("🚪 Logout", use_container_width=True):
-        st.session_state["auth"] = False
+        st.session_state.clear()
         st.rerun()
 
 if page == "🧾 Bill":
@@ -3336,12 +3751,18 @@ if page == "Naya LR":
     st.subheader("LR Form")
     plist = parties()
     c1, c2 = st.columns(2)
+    if is_super() and branches():
+        st.session_state["nb_w"] = st.session_state.get("nb") or ""
+        st.selectbox("🏬 Kis branch ki LR?", list(branches()) + [""], key="nb_w", on_change=_nb_cb, format_func=br_name)
+        c1, c2 = st.columns(2)
     c1.text_input("LR No.", key="f_lr_no")
     c2.date_input("Date", key="f_date")
     _no = _norm_no(st.session_state["f_lr_no"])
     if _no and _no in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _no:
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
+        st.button("🔢 Agla khaali number lagayein", on_click=_next_no_cb)
+    dup = bool(_no) and _no in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _no
     for who, gk in (("consignor", "f_cnor_gst"), ("consignee", "f_cnee_gst")):
         _pn = party_names()
         st.selectbox(f"📋 Saved {who} chunein", _pn, index=None, key="pick_" + who,
@@ -3433,17 +3854,17 @@ if page == "Naya LR":
         summary = f"{d['lr_no']} | {d['frm']} se {d['to']} | {d['consignor']}"[:200]
         caption = f"LR No: {d['lr_no']}\n{d['frm']} to {d['to']}\nConsignor: {d['consignor']}\nConsignee: {d['consignee']}\nTruck: {d['truck']}\nGoods: {d['packages']} {d['packing']} {d['descr']}"
         b1.download_button(f"{sv} + 📄 PDF + WhatsApp", pdf, file_name=fname, mime="application/pdf", use_container_width=True,
-                           type="primary", on_click=dl_cb, args=(d, pdf, fname, wa_to, caption, summary))
+                           type="primary", disabled=dup, on_click=dl_cb, args=(d, pdf, fname, wa_to, caption, summary))
     else:
         b1.download_button(f"{sv} + 📄 PDF", pdf, file_name=fname, mime="application/pdf", use_container_width=True,
-                           type="primary", on_click=dl_cb, args=(d,))
+                           type="primary", disabled=dup, on_click=dl_cb, args=(d,))
         if not wa_ready():
             st.caption("WhatsApp par apne aap bhejne ke liye secrets mein WA_TOKEN aur WA_PHONE_ID daalein.")
     try:
         b3.download_button("🔳 QR (PNG)", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
     except Exception as e:
         b3.caption(f"QR nahi bana: {e}")
-    b2.button(f"{sv} + 🖨️ Print", use_container_width=True, on_click=save_print_cb, args=(d,))
+    b2.button(f"{sv} + 🖨️ Print", use_container_width=True, disabled=dup, on_click=save_print_cb, args=(d,))
     if st.session_state.pop("do_print_lr", False):
         st.caption("LR save ho gaya. Print window na khule (mobile par) to ye button dabayein:")
         print_button(pdf, "🖨️ LR Print karein", "plr", auto=True)
@@ -3473,9 +3894,10 @@ if page == "Saved LR":
             except ValueError:
                 return str(x)
         df = pd.DataFrame([{"LR No": r["lr_no"], "Date": _dd(r["date"]), "Consignor": r["consignor"], "Consignee": r["consignee"],
-                            "From": r["frm"], "To": r["to"], "Truck": r["truck"], "Weight": wtxt(r), "Freight": r["freight"], "LR Total": lr_total(r), "Type": r["ftype"],
+                            "From": r["frm"], "To": r["to"], "Truck": r["truck"], "Weight": wtxt(r), "Bhada (Kiraya)": r["freight"], "LR Total": lr_total(r), "Type": r["ftype"],
                             "Advance": r["advance"], "Invoice": r["invoice"],
-                            "Bill No": (r.get("bill") or r.get("billed_in") or {}).get("inv_no", "")} for r in shown])
+                            "Bill No": (r.get("bill") or r.get("billed_in") or {}).get("inv_no", ""),
+                            **({"Branch": br_name(r.get("branch"))} if show_branch_col() else {})} for r in shown])
         st.dataframe(df, use_container_width=True, hide_index=True)
         if shown:
             idx = st.selectbox("Edit karne ke liye LR chunein", range(len(shown)), key="lr_pick",
@@ -3485,6 +3907,7 @@ if page == "Saved LR":
                       on_click=edit_lr_cb, args=(shown[idx],))
             e2.button("🧾 Bill dekhein" if (shown[idx].get("bill") or shown[idx].get("billed_in")) else "🧾 Is LR ka Bill banayein", use_container_width=True,
                       on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
+            delete_box("lr", shown[idx]["lr_no"], f"LR {shown[idx]['lr_no']}", "Iska bill ho to wo bhi delete hoga." if shown[idx].get("bill") else "")
             copy_choice("ncopy_saved")
             p1, p2 = st.columns(2)
             with p1:
@@ -3502,7 +3925,7 @@ if page == "Saved LR":
             st.warning("Koi LR nahi mila.")
         st.download_button("⬇️ Excel/CSV", df.to_csv(index=False).encode("utf-8-sig"), "lr_list.csv", "text/csv")
 
-if page == "Company Details":
+if page == "Company Details" and is_super():
     st.caption("Ye details LR ke PDF mein upar chhapti hain. Badalkar Save karein.")
     FIELDS = [("GSTIN", "GSTIN (LR aur bill dono par)", ""),
               ("GU_NAME", "LR: company ka naam (Gujarati)", ""), ("JURISDICTION", "LR: sabse upar ki line", ""),
@@ -3540,7 +3963,7 @@ if page == "Company Details":
                     open(SIGN, "wb").write(prep_png(sign_up.getvalue(), ink=(20, 50, 200), max_w=700))
             except Exception as e:
                 st.error(f"Image process nahi hui: {e}")
-            place_names.clear(); truck_names.clear()
+            _place_names.clear(); truck_names.clear()
             st.success("Save ho gaya. Ab se PDF mein ye details aayengi.")
     cc1, cc2 = st.columns(2)
     if os.path.exists(LOGO):

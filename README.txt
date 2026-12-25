@@ -27,6 +27,16 @@ LR BANANA
   Beech mein 1000 se zyada aage ka number lagana ho to bhi wahin badlein.
 - Copies: 4 (Mokalnar, Maal lenar, Driver, Office) ya sirf 1. Naam Company Details mein badal sakte hain.
 
+BRANCHES (Super Admin aur Branch Admin)
+- App ka purana password ab SUPER ADMIN ka password hai. Super Admin sabhi branches ka data dekh, badal aur delete kar sakta hai.
+- Menu > "Branches" se har branch ka naam aur password banayein. Login par apni branch chunkar password daalna hota hai.
+- Branch Admin sirf apni branch ki LR, bill, register aur report dekhta / banata / badalta hai. Delete sirf Super Admin karta hai.
+- LR number: khaali chhodein to sab branches ek hi series se chalti hain. Alag LR book ho to branch mein uska pehla number daalein.
+- Purani LR kisi branch ki nahi hain. "Branches" page par "Purani LR ko branch dein" se branch mein daal dein.
+- Super Admin har page par upar se branch chun sakta hai. Excel report mein Branch column aur Branch-wise sheet aati hai.
+- Party list (naam, GSTIN, address) sab branches ki ek hi hai. Branch ko band karna ho to "Login chalu" hatayein.
+- Branches alag-alag jagah hon to online (Streamlit + Supabase) version hi chalayein; laptop wala data sirf usi laptop par rehta hai.
+
 TRUCK REPORT
 - Menu > "Truck Report" > truck number chunein. Us truck ki aakhri loading ki saari LR apne aap dikhti hain.
 - "Ek din", "Kab se - Kab tak" ya "Sab" chun sakte hain.
