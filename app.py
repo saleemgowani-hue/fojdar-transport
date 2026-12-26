@@ -1195,7 +1195,7 @@ def make_pdf(d):
                 T(1527, yy, inr(v).replace(".", "-"), sz, al="c", maxw=196)
         for yy, lab, v in ((1034, "ભાડું", d.get("freight")), (1092, "હમાલી", d.get("hamali")), (1150, "સર્વિસ ટેક્ષ", d.get("sc")),
                            (1208, "બી. ચાર્જ", d.get("bc")), (1267, "કુલ", lr_total(d))):
-            T(1296, yy, lab, 33, RR, maxw=118); money(v, yy + 2, 38 if lab == "કુલ" else 35)
+            T(1296, yy + (3 if lab == "કુલ" else 0), lab, 42 if lab == "કુલ" else 33, RR, maxw=118); money(v, yy + (5 if lab == "કુલ" else 2), 46 if lab == "કુલ" else 35)
         # weight / rate
         w_ = str(d.get("cweight") or "").strip()
         T(1225, 878, wtxt(d, "weight"), 32, al="c", maxw=108)
@@ -2093,7 +2093,7 @@ def make_bill_pdf(d, b):
         BAND(aw_top, tx_top); L(X0, aw_top, X1, aw_top)
         KV(X0 + 6, aw_top + 10, "Amount Chargeable (in words)", amount_words(grand), X1 - X0 - 60, 7.5)
         T(X1 - 6, aw_top + 10, "E. & O.E", 7.3, "Helvetica-BoldOblique", "r")
-        tot_b, tot_t = aw_top, aw_top - 16
+        tot_b, tot_t = aw_top, aw_top - 24   # Total line oonchi (bada font)
 
         # ---------- items ----------
         CX = [X0, 38, 84, 336, 384, 436, 500, X1]
@@ -2130,14 +2130,14 @@ def make_bill_pdf(d, b):
         L(X0, tot_t, X1, tot_t)
         for xv in CX[1:-1]:
             L(xv, y4, xv, tot_b)
-        T(CX[3] - 6, tot_t + 11, "Total", 8, B, "r", col=NAVY)
-        T((CX[4] + CX[5]) / 2, tot_t + 11, qty_total(blines) if len(blines) > 1 else b.get("qty"), 8, B, "c", maxw=CX[5] - CX[4] - 4)
-        gs = inr(grand); gsz = 9.5
+        T(CX[3] - 6, tot_t + 17.5, "TOTAL", 14, B, "r", col=NAVY)
+        T((CX[4] + CX[5]) / 2, tot_t + 16.5, qty_total(blines) if len(blines) > 1 else b.get("qty"), 10, B, "c", maxw=CX[5] - CX[4] - 4)
+        gs = inr(grand); gsz = 13.5
         while stringWidth(gs, B, gsz) + gsz + 8 > X1 - CX[6] - 6 and gsz > 6:
             gsz -= 0.5
         gw = stringWidth(gs, B, gsz)
-        T(X1 - 5, tot_t + 11.5, gs, gsz, B, "r")
-        _rupee(c, X1 - 5 - gw - gsz, Y(tot_t + 11.5), gsz - 1)
+        T(X1 - 5, tot_t + 17, gs, gsz, B, "r")
+        _rupee(c, X1 - 5 - gw - gsz, Y(tot_t + 17), gsz - 1)
 
         # bahar ka border
         c.setStrokeColorRGB(*LINE); c.setLineWidth(1.0); c.rect(X0, Y(FOOT), X1 - X0, FOOT - 38)
