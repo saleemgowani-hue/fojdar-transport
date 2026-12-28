@@ -3691,6 +3691,23 @@ def pw_check(pw, stored):
     master = str(S.get("MASTER_PASSWORD", "")).strip()
     return bool(pw) and ((stored and _pw_ok(pw, stored)) or (master and hmac.compare_digest(pw, master)))
 
+def _login_header(name, emoji="🚚", logo_file="logo.png"):
+    """Login page par beech mein company ka logo aur naam (logo na ho to purana title)."""
+    import base64, html as _h
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), logo_file)
+    if os.path.exists(p):
+        try:
+            b64 = base64.b64encode(open(p, "rb").read()).decode()
+            st.markdown(
+                f'<div style="text-align:center;margin:6px 0 2px"><img src="data:image/png;base64,{b64}" '
+                f'style="max-height:140px;max-width:85%;object-fit:contain"></div>'
+                f'<h2 style="text-align:center;margin:4px 0 10px">{_h.escape(str(name))}</h2>', unsafe_allow_html=True)
+            return
+        except Exception:
+            pass
+    st.title(f"{emoji} {name}")
+
+
 def login_gate():
     import time
     ss = st.session_state
@@ -3707,7 +3724,7 @@ def login_gate():
     except Exception as e:
         st.error(f"Password check nahi ho paya: {e}")
         st.stop()
-    st.title("🚚 " + (cfg("COMPANY_NAME") or "LR"))
+    _login_header((cfg("COMPANY_NAME") or "LR"), "🚚")
     if not stored:
         st.subheader("🔐 Super Admin ka password banayein")
         st.caption("Pehli baar: malik (Super Admin) ka password rakhein. Branch ke password baad mein 'Branches' page se banenge.")
