@@ -3810,7 +3810,7 @@ login_gate()
 
 # ---------- UI ----------
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
-st.title("🚚 Bolkar LR Bharein")
+st.title("🎤 बोलकर या फॉर्म भरकर LR बनाएं")
 st.caption(cfg("COMPANY_NAME") + ("  |  👑 Super Admin" if is_super() else f"  |  🏬 {br_name(my_branch())} branch"))
 # ---------- 💾 Backup / Restore (saara data ek file mein; password kabhi file mein nahi jaata) ----------
 def _bk_skip(k):
